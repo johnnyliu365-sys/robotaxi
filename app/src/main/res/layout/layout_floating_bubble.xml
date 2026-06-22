@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:padding="8.dp">
+
+    <Button
+        android:id="@+id/btn_grab_now"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:backgroundTint="#FF5722"
+        android:text="點擊搶單"
+        android:textColor="#FFFFFF"
+        android:elevation="8.dp" />
+</FrameLayout>

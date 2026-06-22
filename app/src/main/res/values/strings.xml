@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">司機助手</string>
+    <string name="notification_service_name">司機助手 通知監控</string>
+    <string name="accessibility_service_name">司機助手 自動標記</string>
+</resources>

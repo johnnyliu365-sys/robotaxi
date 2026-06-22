@@ -1,0 +1,125 @@
+# Environment and secrets
+.env
+.env.*
+*.env
+!.env.example
+!.env.*.example
+keystore/
+keystore.properties
+*.jks
+*.keystore
+
+# Python cache / local env
+__pycache__/
+*.py[cod]
+.pytest_cache/
+venv/
+.venv/
+
+# Android / Gradle generated files
+.gradle/
+.gradle-user-home/
+.kotlin/
+build/
+app/build/
+
+# Runtime databases and caches
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+local_osm_assets.db
+quality_orders.db
+address_cache_export.json
+
+# Logs and volatile runtime state
+*.log
+*.err.log
+reports_to_tg.txt
+last_processed_ts.txt
+watchdog_heartbeat.json
+
+# Build artifacts and release binaries
+release_candidates/
+*.apk
+*.aab
+*.apks
+*.idsig
+*.mapping
+mapping.txt
+output-metadata.json
+
+# Backups and packaged exports
+*.zip
+*.rar
+*.7z
+*.tar
+*.gz
+*.corrupt-*
+
+# ML / training data / model artifacts
+training_data/
+data/
+robotaxi_ml/
+models/
+TRAINING_SAMPLES.md
+*.jsonl
+*.npy
+*.npz
+*.pt
+*.pth
+*.onnx
+*.pkl
+*.joblib
+
+# Demand/manual report raw datasets
+demand_analysis/
+Logic_engine/demand_analysis/
+Logic_engine/training_data/
+Logic_engine/reports_to_tg.txt
+
+# Runtime export folders
+runtime_exports/
+runtime_exports_from_a/
+_runtime_claim_session_fix_stage/
+
+# Generated analysis reports and raw pulls
+docs/*_raw.json
+docs/*latest*.json
+docs/*latest*.md
+docs/*replay*.json
+docs/*replay*.md
+docs/*replay*.db
+docs/parser_replay_report_*.md
+docs/parser_replay_latest.*
+docs/runtime_*.json
+docs/runtime_*.md
+docs/system_logs_*.json
+docs/manual_report_*context*.json
+docs/manual_report_triage_latest.*
+docs/report_triage_latest.*
+docs/report_triage_since_*.*
+docs/report_raw_correlation_*.*
+docs/mkkk_runtime_*.*
+docs/mw_logs_*.json
+docs/claim_reply_latest_*.json
+docs/dispatch_mention_latest_*.json
+docs/batch_data_*.json
+docs/demand_data_*.json
+docs/live_reports_*.json
+docs/live_triage_loop.log
+docs/claude_audit_*.zip
+docs/claude_audit_*/
+docs/ingest_update_timing_*.json
+docs/investigate_*.json
+docs/*timing*.json
+docs/*timing*.md
+docs/my_claim_timing_*.json
+docs/my_claim_timing_*.md
+docs/report_scope_*.md
+docs/report_triage_dashboard_latest.html
+docs/report_triage_today_*.md
+docs/parser_cases_*
+docs/parser_replay_input.tsv
+docs/place_alias_landmarks_*

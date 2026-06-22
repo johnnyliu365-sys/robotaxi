@@ -1,0 +1,89 @@
+{
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "板橋區",
+                "city": "新北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.4658,
+                    25.0117
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "三重區",
+                "city": "新北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.4913,
+                    25.0642
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "淡水區",
+                "city": "新北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.4443,
+                    25.1747
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "中正區",
+                "city": "台北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.519,
+                    25.0324
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "信義區",
+                "city": "台北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.5641,
+                    25.033
+                ]
+            }
+        },
+        {
+            "type": "Feature",
+            "properties": {
+                "name": "內湖區",
+                "city": "台北市"
+            },
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    121.5886,
+                    25.0695
+                ]
+            }
+        }
+    ]
+}
