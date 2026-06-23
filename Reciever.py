@@ -273,6 +273,14 @@ def validate_client_token(conn, auth_code, now):
         return None, (jsonify({"status": "error", "message": "token cannot upload"}), 403)
     return token, None
 
+def row_get(row, key, default=None):
+    if row is None:
+        return default
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
 def notify_telegram_async(bot_token, chat_ids, text, label):
     if not bot_token or not chat_ids:
         return
@@ -548,7 +556,11 @@ def require_client_binding(payload=None):
             "expires_at": token["expires_at"],
             "can_debug": int(token["can_debug"]) == 1,
             "automation_enabled": int(token["automation_enabled"]) == 1,
-            "observe_only": int(token["observe_only"]) == 1
+            "observe_only": int(token["observe_only"]) == 1,
+            "premium_enabled": (
+                int(row_get(token, "premium_enabled", 0) or 0) == 1
+                or str(token["role"] or "").lower() in ("developer", "admin")
+            )
         }
 
         if not device_uid:
@@ -1187,7 +1199,7 @@ def register_device():
         "binding": "active",
         "automation_enabled": client["automation_enabled"],
         "observe_only": client["observe_only"],
-        "premium_enabled": bool(int(client["premium_enabled"] or 0)),
+        "premium_enabled": bool(client.get("premium_enabled", False)),
         "maps_api_key": maps_api_key,
         "maps_api_key_source": maps_api_key_source
     }), 200
@@ -1208,7 +1220,7 @@ def client_config():
         "expires_at": client["expires_at"],
         "automation_enabled": client["automation_enabled"],
         "observe_only": client["observe_only"],
-        "premium_enabled": bool(int(client["premium_enabled"] or 0)),
+        "premium_enabled": bool(client.get("premium_enabled", False)),
         "maps_api_key": maps_api_key,
         "maps_api_key_source": maps_api_key_source
     }), 200
