@@ -1187,6 +1187,7 @@ def register_device():
         "binding": "active",
         "automation_enabled": client["automation_enabled"],
         "observe_only": client["observe_only"],
+        "premium_enabled": bool(int(client["premium_enabled"] or 0)),
         "maps_api_key": maps_api_key,
         "maps_api_key_source": maps_api_key_source
     }), 200
@@ -1207,6 +1208,7 @@ def client_config():
         "expires_at": client["expires_at"],
         "automation_enabled": client["automation_enabled"],
         "observe_only": client["observe_only"],
+        "premium_enabled": bool(int(client["premium_enabled"] or 0)),
         "maps_api_key": maps_api_key,
         "maps_api_key_source": maps_api_key_source
     }), 200
@@ -1596,6 +1598,7 @@ def init_db():
             can_debug INTEGER DEFAULT 0,
             automation_enabled INTEGER DEFAULT 1,
             observe_only INTEGER DEFAULT 0,
+            premium_enabled INTEGER DEFAULT 0,
             expires_at DATETIME,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -1626,6 +1629,7 @@ def init_db():
             ("can_debug", "INTEGER DEFAULT 0"),
             ("automation_enabled", "INTEGER DEFAULT 1"),
             ("observe_only", "INTEGER DEFAULT 0"),
+            ("premium_enabled", "INTEGER DEFAULT 0"),
             ("expires_at", "DATETIME"),
             ("created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
             ("updated_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),

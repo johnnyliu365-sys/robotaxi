@@ -55,6 +55,8 @@ OWNER_TEST_TOKEN_RE = re.compile(r"^/?testtoken(?:\s+(.{1,80}))?$", re.IGNORECAS
 OWNER_APPROVE_RE = re.compile(r"^/?approve\s+(\d{5})$", re.IGNORECASE)
 OWNER_DELETE_RE = re.compile(r"^/?(?:delete|revoke)(?:\s+|\()([A-Z0-9]{4,32})\)?$", re.IGNORECASE)
 OWNER_PAID_RE = re.compile(r"^/?paid\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
+OWNER_PRO_RE = re.compile(r"^/?(?:pro|premium)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
+OWNER_BASIC_RE = re.compile(r"^/?(?:basic|unpro)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
 OWNER_EXTEND_RE = re.compile(r"^/?(?:extend|renew|延長)\s+([A-Z0-9]{4,32})\s+(\d{1,3})$", re.IGNORECASE)
 OWNER_CONTROL_RE = re.compile(r"^/?(observe|disable|enable)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
 OWNER_REPLY_RE = re.compile(r"^/?reply\s+(-?\d+)\s+(.{1,3500})$", re.IGNORECASE | re.DOTALL)
@@ -96,6 +98,7 @@ def init_db():
             can_debug INTEGER DEFAULT 0,
             automation_enabled INTEGER DEFAULT 1,
             observe_only INTEGER DEFAULT 0,
+            premium_enabled INTEGER DEFAULT 0,
             expires_at DATETIME,
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -148,7 +151,8 @@ def init_db():
         )""")
         token_cols = [
             ("automation_enabled", "INTEGER DEFAULT 1"),
-            ("observe_only", "INTEGER DEFAULT 0")
+            ("observe_only", "INTEGER DEFAULT 0"),
+            ("premium_enabled", "INTEGER DEFAULT 0")
         ]
         existing_token_cols = [row[1] for row in conn.execute("PRAGMA table_info(client_tokens)").fetchall()]
         for col_name, col_type in token_cols:
@@ -532,8 +536,8 @@ def approve_application(app_id, reviewer_chat_id):
         display_name = app["telegram_username"] or app["full_name"] or f"user_{app['telegram_user_id']}"
         note = f"token_type=formal; telegram_user_id={app['telegram_user_id']}; payment_last5={app['payment_last5']}; application_id={app_id}"
         conn.execute("""INSERT INTO client_tokens
-                     (auth_code, role, display_name, is_active, can_upload, can_debug, automation_enabled, observe_only, expires_at, created_at, updated_at, note)
-                     VALUES (?, 'driver', ?, 1, 1, 0, 1, 0, ?, ?, ?, ?)""",
+                     (auth_code, role, display_name, is_active, can_upload, can_debug, automation_enabled, observe_only, premium_enabled, expires_at, created_at, updated_at, note)
+                     VALUES (?, 'driver', ?, 1, 1, 0, 1, 0, 0, ?, ?, ?, ?)""",
                      (token, display_name, expires_at, now, now, note))
         conn.execute("""UPDATE bot_applications
                      SET status='approved', issued_token=?, approved_at=?, updated_at=?, reviewer_chat_id=?
@@ -554,8 +558,8 @@ def issue_test_token(reviewer_chat_id, label=""):
         if label:
             note += f"; label={label}"
         conn.execute("""INSERT INTO client_tokens
-                     (auth_code, role, display_name, is_active, can_upload, can_debug, automation_enabled, observe_only, expires_at, created_at, updated_at, note)
-                     VALUES (?, 'driver', ?, 1, 1, 0, 1, 0, ?, ?, ?, ?)""",
+                     (auth_code, role, display_name, is_active, can_upload, can_debug, automation_enabled, observe_only, premium_enabled, expires_at, created_at, updated_at, note)
+                     VALUES (?, 'driver', ?, 1, 1, 0, 1, 0, 0, ?, ?, ?, ?)""",
                      (token, display_name, expires_at, now, now, note))
         conn.commit()
     return token, expires_at
@@ -681,13 +685,34 @@ def mark_token_paid(token, reviewer_chat_id):
             return False, "token_not_found"
         conn.execute("""UPDATE client_tokens
                      SET is_active = 1, can_upload = 1, automation_enabled = 1, observe_only = 0,
-                         expires_at = NULL, updated_at = ?,
+                         premium_enabled = 1, expires_at = NULL, updated_at = ?,
                          note = COALESCE(note, '') || ?
                      WHERE auth_code = ?""",
                      (now, f"; paid_at={now}; paid_by={reviewer_chat_id}", token))
         conn.execute("UPDATE client_devices SET is_active = 1 WHERE auth_code = ?", (token,))
         conn.commit()
     return True, "paid"
+
+
+def set_token_premium(token, enabled, reviewer_chat_id):
+    token = token.strip().upper()
+    if not AUTH_CODE_RE.fullmatch(token):
+        return False, "token_format_invalid"
+
+    premium_enabled = 1 if enabled else 0
+    label = "PRO enabled" if enabled else "PRO disabled"
+    now = now_text()
+    with get_db() as conn:
+        row = conn.execute("SELECT auth_code FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
+        if not row:
+            return False, "token_not_found"
+        conn.execute("""UPDATE client_tokens
+                     SET premium_enabled = ?, updated_at = ?,
+                         note = COALESCE(note, '') || ?
+                     WHERE auth_code = ?""",
+                     (premium_enabled, now, f"; premium_enabled={premium_enabled}; premium_changed_at={now}; premium_changed_by={reviewer_chat_id}", token))
+        conn.commit()
+    return True, label
 
 
 def extend_token_trial(token, days, reviewer_chat_id):
@@ -1008,6 +1033,26 @@ def handle_owner_command(user, chat_id, text):
             )
         else:
             send_message(chat_id, f"Paid failed: {status}")
+        return True
+
+    pro_match = OWNER_PRO_RE.fullmatch(text.strip())
+    if pro_match:
+        token = pro_match.group(1).upper()
+        ok, status = set_token_premium(token, True, chat_id)
+        if ok:
+            send_message(chat_id, f"PRO enabled\n\nToken: {token}\nAPP refresh auth later will unlock Nearby/Fat Order.")
+        else:
+            send_message(chat_id, f"PRO failed: {status}")
+        return True
+
+    basic_match = OWNER_BASIC_RE.fullmatch(text.strip())
+    if basic_match:
+        token = basic_match.group(1).upper()
+        ok, status = set_token_premium(token, False, chat_id)
+        if ok:
+            send_message(chat_id, f"PRO disabled\n\nToken: {token}")
+        else:
+            send_message(chat_id, f"BASIC failed: {status}")
         return True
 
     extend_match = OWNER_EXTEND_RE.fullmatch(text.strip())

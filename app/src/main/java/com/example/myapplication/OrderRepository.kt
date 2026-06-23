@@ -168,7 +168,7 @@ object OrderRepository {
     const val NEARBY_ORDER_MAX_MINUTES = 15
     const val NEARBY_ORDER_PEAK_MAX_MINUTES = 20
 
-    var authCode by mutableStateOf("TEST999")
+    var authCode by mutableStateOf("")
     var deviceUid by mutableStateOf("")
     var googleMapsApiKey by mutableStateOf("")
     private var serverMapsApiKey by mutableStateOf("")
@@ -185,6 +185,7 @@ object OrderRepository {
         private set
     var serverObserveOnly by mutableStateOf(true)
         private set
+    private var serverPremiumEnabled by mutableStateOf(false)
     var hasAcceptedPilotConsent by mutableStateOf(false)
     var pilotConsentAcceptedAt by mutableStateOf("")
     var currentTrackingMode by mutableStateOf(TrackingMode.STATIONARY)
@@ -253,7 +254,8 @@ object OrderRepository {
     }
 
     fun isPremiumFeatureEnabled(): Boolean {
-        return authCode.trim().uppercase(Locale.ROOT) == "TEST999"
+        return serverPremiumEnabled ||
+            clientRole.trim().lowercase(Locale.ROOT) in setOf("developer", "admin")
     }
 
     fun setOrderDisplayMode(context: Context, mode: OrderDisplayMode) {
@@ -728,6 +730,7 @@ object OrderRepository {
             clientExpiresAt = json.optString("expires_at", clientExpiresAt)
             serverAutomationEnabled = json.optBoolean("automation_enabled", false)
             serverObserveOnly = json.optBoolean("observe_only", true)
+            serverPremiumEnabled = json.optBoolean("premium_enabled", false)
             clientConfigRequestInFlight = false
             lastClientConfigSuccessAt = System.currentTimeMillis()
             clientConfigStatusText = when {
@@ -1880,7 +1883,7 @@ object OrderRepository {
 
     fun loadFromDisk(context: Context) {
         val prefs = context.getSharedPreferences("orders_cache", Context.MODE_PRIVATE)
-        authCode = sanitizeAuthCode(prefs.getString("auth_code", "TEST999") ?: "TEST999")
+        authCode = sanitizeAuthCode(prefs.getString("auth_code", "") ?: "")
         deviceUid = sanitizeDeviceUid(prefs.getString("device_uid", "") ?: "")
         googleMapsApiKey = sanitizeGoogleMapsApiKey(prefs.getString("google_maps_api_key", "") ?: "")
         ensureDeviceUid(context)
@@ -1889,6 +1892,7 @@ object OrderRepository {
             deviceUid.matches(Regex("[A-Za-z0-9]{4,128}"))
         serverAutomationEnabled = false
         serverObserveOnly = true
+        serverPremiumEnabled = false
         lastClientConfigSuccessAt = 0L
         hasAcceptedPilotConsent = prefs.getBoolean("pilot_consent_accepted", false)
         pilotConsentAcceptedAt = prefs.getString("pilot_consent_accepted_at", "") ?: ""
