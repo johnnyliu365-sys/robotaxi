@@ -11,7 +11,12 @@ app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_MONITOR = os.getenv("DB_NAME", os.path.join(BASE_DIR, "robotaxi_monitor.db"))
 
-AUTHORIZED_TABLET_TOKENS = {"TABLET_VIEW_999", "TABLET_VIEW_BOSS"}
+AUTHORIZED_TABLET_TOKENS = {
+    item.strip()
+    for item in os.getenv("ROBOTAXI_TABLET_VIEW_TOKENS", "").split(",")
+    if item.strip()
+}
+DEFAULT_TABLET_TOKEN = os.getenv("ROBOTAXI_TABLET_DEFAULT_TOKEN", "").strip()
 TAIWAN_OFFSET = timedelta(hours=8)
 
 def haversine(lon1, lat1, lon2, lat2):
@@ -347,7 +352,7 @@ def get_map_data():
 
 @app.route('/map')
 def tactical_map():
-    token = request.args.get("token", "TABLET_VIEW_999")
+    token = request.args.get("token", DEFAULT_TABLET_TOKEN)
     auth_code = request.args.get("auth_code") or request.args.get("auth") or request.args.get("driver") or "TEST999"
     start_value = (request.args.get("start") or request.args.get("since") or "").replace("T", " ")
     end_value = (request.args.get("end") or request.args.get("until") or "").replace("T", " ")
@@ -889,4 +894,7 @@ def tactical_map():
     )
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5001)
+    app.run(
+        host=os.getenv("ROBOTAXI_READ_HOST", "127.0.0.1"),
+        port=int(os.getenv("ROBOTAXI_READ_PORT", "5001")),
+    )

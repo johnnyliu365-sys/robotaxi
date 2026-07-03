@@ -192,6 +192,11 @@ def load_order_extraction_rules(root: str | Path = DEFAULT_RULE_DIR) -> OrderExt
 def get_order_extraction_rules(force_reload: bool = False) -> OrderExtractionRules:
     global _CACHE
     if force_reload or _CACHE is None or _CACHE.is_stale():
-        next_rules = load_order_extraction_rules()
+        try:
+            next_rules = load_order_extraction_rules()
+        except Exception:
+            if _CACHE is not None:
+                return _CACHE
+            raise
         _CACHE = next_rules
     return _CACHE

@@ -73,7 +73,7 @@ class RuntimeContextService:
                 claim_audits = self._record_claim_attempt_if_needed(conn, event, payload)
                 claim_evidence_audits = self._record_claim_evidence_if_needed(conn, event)
                 dispatch_audits = self._record_dispatch_if_needed(conn, event)
-                active_orders = self.repository.load_active_orders(conn, event.group_id)
+                active_orders = self.repository.load_active_orders(conn, event.tenant_id, event.group_id)
                 ctx = GroupRuntimeContext(
                     tenant_id=event.tenant_id,
                     board_id=event.board_id,
@@ -92,7 +92,11 @@ class RuntimeContextService:
                 for supplemental_event in supplemental_order_events_from_raw(event, parsed.pickup_text, parsed.dropoff_text):
                     self.repository.append_event(conn, supplemental_event)
                     supplemental_parsed = self.parser.parse(supplemental_event)
-                    active_orders = self.repository.load_active_orders(conn, supplemental_event.group_id)
+                    active_orders = self.repository.load_active_orders(
+                        conn,
+                        supplemental_event.tenant_id,
+                        supplemental_event.group_id,
+                    )
                     supplemental_ctx = GroupRuntimeContext(
                         tenant_id=supplemental_event.tenant_id,
                         board_id=supplemental_event.board_id,
@@ -134,11 +138,13 @@ class RuntimeContextService:
                 pool_audits = self._finalize_due_pools(
                     conn,
                     now_ms=event.received_at_ms,
+                    tenant_id=event.tenant_id,
                 )
                 expiry_audits = self.repository.expire_stale_active_orders(
                     conn,
                     now_ms=event.received_at_ms,
                     ttl_ms=IMMEDIATE_ORDER_ACTIVE_TTL_MS,
+                    tenant_id=event.tenant_id,
                 )
                 for audit in result.audit_entries:
                     self.repository.record_audit(conn, audit)
@@ -222,7 +228,7 @@ class RuntimeContextService:
         finally:
             conn.close()
 
-    def _finalize_due_pools(self, conn, now_ms: int, force: bool = False):
+    def _finalize_due_pools(self, conn, now_ms: int, force: bool = False, tenant_id: str | None = None):
         if not force and now_ms < self._last_pool_reconciliation_ms + POOL_RECONCILIATION_SETTLE_MS:
             return []
         audits = self.repository.finalize_stale_pools(
@@ -230,6 +236,7 @@ class RuntimeContextService:
             now_ms=now_ms,
             settle_ms=POOL_RECONCILIATION_SETTLE_MS,
             refresh_window_ms=ROLLING_POOL_RECONCILIATION_WINDOW_MS,
+            tenant_id=tenant_id,
         )
         self._last_pool_reconciliation_ms = now_ms
         return audits

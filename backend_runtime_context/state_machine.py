@@ -10,7 +10,7 @@ from .models import (
     ParsedLineEvent,
     StateTransitionResult,
 )
-from .normalization import make_fingerprint, make_order_id, normalize_order_match_text, normalize_text
+from .normalization import make_order_fingerprint, make_order_id, normalize_order_match_text, normalize_text
 
 DUPLICATE_WINDOW_MS = 60_000
 IMMEDIATE_ORDER_ACTIVE_TTL_MS = 20 * 60_000
@@ -114,7 +114,12 @@ class RuleEngine:
             upgraded = OrderState(
                 **{
                     **same_pickup_repost.__dict__,
-                    "fingerprint": make_fingerprint(same_pickup_repost.group_id, same_pickup_repost.pickup_text, merged_dropoff),
+                    "fingerprint": make_order_fingerprint(
+                        event.raw.tenant_id,
+                        same_pickup_repost.group_id,
+                        same_pickup_repost.pickup_text,
+                        merged_dropoff,
+                    ),
                     "dropoff_text": merged_dropoff,
                     "remarks": event.raw.payload.get("remarks") or same_pickup_repost.remarks,
                     "last_updated_at_ms": event.raw.received_at_ms,
@@ -132,6 +137,7 @@ class RuleEngine:
 
         order = OrderState(
             order_id=make_order_id(
+                event.raw.tenant_id,
                 event.raw.group_id,
                 event.order_fingerprint,
                 event.raw.received_at_ms,
@@ -266,7 +272,12 @@ def stitch_cross_message_fragment(ctx: GroupRuntimeContext, event: ParsedLineEve
         merged = OrderState(
             **{
                 **head.__dict__,
-                "fingerprint": make_fingerprint(head.group_id, head.pickup_text, fragment_text),
+                "fingerprint": make_order_fingerprint(
+                    event.raw.tenant_id,
+                    head.group_id,
+                    head.pickup_text,
+                    fragment_text,
+                ),
                 "dropoff_text": fragment_text,
                 "last_updated_at_ms": event.raw.received_at_ms,
                 "source_event_ids": tuple(dict.fromkeys((*head.source_event_ids, event.raw.event_id))),

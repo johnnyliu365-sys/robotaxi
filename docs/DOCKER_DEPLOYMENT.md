@@ -44,6 +44,8 @@ mkdir docker-data
 
 For a fresh empty staging DB, do nothing else. `Reciever.py` will create `/data/robotaxi_monitor.db`.
 
+Fresh DB startup now creates the runtime-context schema before runtime indexes. Do not reintroduce index creation before `ensure_runtime_context_schema()`.
+
 To test with a copied DB:
 
 ```bat
@@ -126,5 +128,19 @@ dispatch.rtx-helper.uk -> dispatch-bot:8080
 ## Production Notes
 
 - `.env`, `.env.onboarding.local`, and `robotaxi_monitor.db` are mounted runtime inputs, not image content.
+- Production must keep `ROBOTAXI_ENABLE_DEFAULT_CLIENT_TOKENS=0` or unset.
+- `OWNER_TELEGRAM_CHAT_ID` and report chat IDs must be set explicitly. There is no owner fallback in code.
+- `ROBOTAXI_MODEL_FIRST_AUTH_CODES` should only include developer/admin tokens that also have `can_debug=1`.
+- Normal driver clients cannot write `/api/cache_geocode`; cache maintenance is developer/B-machine only.
+- Normal driver clients cannot trigger global runtime sweep through `/runtime/order_states?sweep=1`.
+- `Reciever_Read.py` requires explicit map tokens:
+
+```text
+ROBOTAXI_TABLET_VIEW_TOKENS=TABLET_VIEW_999,TABLET_VIEW_BOSS
+ROBOTAXI_TABLET_DEFAULT_TOKEN=TABLET_VIEW_999
+ROBOTAXI_READ_HOST=127.0.0.1
+ROBOTAXI_READ_PORT=5001
+```
+
 - `local_osm_assets.db` is not included because it is large. Restore it separately if local OSM lookup is needed.
 - Do not use this to replace A-machine production until staging has passed `/client_config`, `/api/geocode`, notification ingestion, report forwarding, and runtime assignment replay checks.

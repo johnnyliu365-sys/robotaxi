@@ -36,7 +36,7 @@ load_local_env()
 BOT_TOKEN = os.getenv("ONBOARDING_BOT_TOKEN", "").strip()
 OWNER_CHAT_IDS = {
     item.strip()
-    for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "6456903775")).split(",")
+    for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "")).split(",")
     if item.strip()
 }
 OWNER_TELEGRAM_USERNAME = os.getenv("OWNER_TELEGRAM_USERNAME", "").strip().lstrip("@")

@@ -4,7 +4,7 @@ import re
 
 from .message_parser import is_truthy
 from .models import LineEventType, ParsedLineEvent, RawLineEvent
-from .normalization import make_fingerprint
+from .normalization import make_order_fingerprint
 
 
 class LineEventParser:
@@ -21,7 +21,7 @@ class LineEventParser:
 
         event_type = self._determine_event_type(raw, pickup, dropoff)
         if event_type is LineEventType.ORDER_CANDIDATE and pickup:
-            fingerprint = make_fingerprint(raw.group_id, pickup, dropoff)
+            fingerprint = make_order_fingerprint(raw.tenant_id, raw.group_id, pickup, dropoff)
         else:
             fingerprint = None
 

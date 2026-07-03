@@ -164,12 +164,17 @@ def init_runtime_tables(conn: sqlite3.Connection) -> None:
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_events_group_ts ON runtime_events(group_id, received_at_ms)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_orders_group_state ON runtime_order_states(group_id, state)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_events_tenant_group_ts ON runtime_events(tenant_id, group_id, received_at_ms)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_orders_tenant_group_state ON runtime_order_states(tenant_id, group_id, state)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_audit_event ON runtime_audit_entries(source_event_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_pools_group_dispatcher_ts ON runtime_order_pools(group_id, dispatcher, received_at_ms)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_pools_tenant_group_dispatcher_ts ON runtime_order_pools(tenant_id, group_id, dispatcher, received_at_ms)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_pools_status_ts ON runtime_order_pools(status, received_at_ms, pool_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_pool_items_pool ON runtime_order_pool_items(pool_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_claims_group_driver_ts ON runtime_claim_evidence(group_id, driver_display_name, claim_received_at_ms)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_claims_status ON runtime_claim_evidence(status, group_id, claim_received_at_ms)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_claims_tenant_group_driver_ts ON runtime_claim_evidence(tenant_id, group_id, driver_display_name, claim_received_at_ms)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_claims_tenant_status ON runtime_claim_evidence(tenant_id, status, group_id, claim_received_at_ms)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_trips_state ON runtime_trip_sessions(state, tenant_id, started_at_ms)")
 
 
@@ -212,13 +217,16 @@ class SQLiteRuntimeRepository:
             ),
         )
 
-    def load_active_orders(self, conn: sqlite3.Connection, group_id: str) -> dict[str, OrderState]:
+    def load_active_orders(self, conn: sqlite3.Connection, tenant_id: str, group_id: str) -> dict[str, OrderState]:
         rows = conn.execute(
             """
             SELECT * FROM runtime_order_states
-            WHERE group_id = ? AND state IN (?, ?)
+            WHERE tenant_id = ?
+              AND group_id = ?
+              AND state IN (?, ?)
             """,
             (
+                tenant_id,
                 group_id,
                 OrderLifecycleState.ACTIVE.value,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -294,13 +302,15 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state = ?
               AND ABS(first_seen_at_ms - ?) <= ?
             ORDER BY ABS(first_seen_at_ms - ?) ASC, first_seen_at_ms DESC
             LIMIT 3
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.ACTIVE.value,
                 order_received_at_ms,
@@ -335,12 +345,13 @@ class SQLiteRuntimeRepository:
             """
             UPDATE runtime_order_states
             SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE order_id = ?
+            WHERE tenant_id = ? AND order_id = ?
             """,
             (
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
                 clicked_at_ms,
                 json.dumps(source_event_ids, ensure_ascii=False),
+                event.tenant_id,
                 row["order_id"],
             ),
         )
@@ -398,7 +409,7 @@ class SQLiteRuntimeRepository:
                 )
             ]
         runtime_order = (
-            self.resolve_runtime_order_by_app_order_id(conn, event.group_id, app_order_id)
+            self.resolve_runtime_order_by_app_order_id(conn, event.tenant_id, event.group_id, app_order_id)
             if app_order_id
             else None
         )
@@ -421,6 +432,7 @@ class SQLiteRuntimeRepository:
             loose_app_order_id = app_order_id or f"LOOSE:{event.event_id}"
             duplicate_claim = self.find_duplicate_claim_evidence(
                 conn,
+                event.tenant_id,
                 event.group_id,
                 driver,
                 loose_app_order_id,
@@ -477,6 +489,7 @@ class SQLiteRuntimeRepository:
         claim_dropoff_text = str(payload.get("matched_dropoff") or runtime_order["dropoff_text"] or "")
         duplicate_claim = self.find_duplicate_claim_evidence(
             conn,
+            event.tenant_id,
             event.group_id,
             driver,
             app_order_id,
@@ -490,9 +503,9 @@ class SQLiteRuntimeRepository:
                     """
                     UPDATE runtime_claim_evidence
                     SET runtime_order_id = ?, updated_at = CURRENT_TIMESTAMP
-                    WHERE source_event_id = ?
+                    WHERE tenant_id = ? AND source_event_id = ?
                     """,
-                    (runtime_order_id, duplicate_claim["source_event_id"]),
+                    (runtime_order_id, event.tenant_id, duplicate_claim["source_event_id"]),
                 )
             return [
                 AuditEntry(
@@ -590,7 +603,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state IN (?, ?, ?, ?, ?)
               AND first_seen_at_ms <= ?
               AND last_updated_at_ms >= ?
@@ -598,6 +612,7 @@ class SQLiteRuntimeRepository:
             LIMIT 80
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.ACTIVE.value,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -694,6 +709,7 @@ class SQLiteRuntimeRepository:
     def find_duplicate_claim_evidence(
         self,
         conn: sqlite3.Connection,
+        tenant_id: str,
         group_id: str,
         driver_display_name: str,
         app_order_id: str,
@@ -710,7 +726,8 @@ class SQLiteRuntimeRepository:
                 """
                 SELECT *
                 FROM runtime_claim_evidence
-                WHERE group_id = ?
+                WHERE tenant_id = ?
+                  AND group_id = ?
                   AND claim_received_at_ms >= ?
                   AND claim_received_at_ms <= ?
                 ORDER BY ABS(claim_received_at_ms - ?) ASC
@@ -721,7 +738,8 @@ class SQLiteRuntimeRepository:
                 """
                 SELECT *
                 FROM runtime_claim_evidence
-                WHERE group_id = ?
+                WHERE tenant_id = ?
+                  AND group_id = ?
                   AND app_order_id = ?
                   AND claim_received_at_ms >= ?
                   AND claim_received_at_ms <= ?
@@ -731,6 +749,7 @@ class SQLiteRuntimeRepository:
             ),
             (
                 (
+                    tenant_id,
                     group_id,
                     claim_received_at_ms - window_ms,
                     claim_received_at_ms + window_ms,
@@ -738,6 +757,7 @@ class SQLiteRuntimeRepository:
                 )
                 if str(app_order_id or "").startswith("LOOSE:")
                 else (
+                    tenant_id,
                     group_id,
                     app_order_id,
                     claim_received_at_ms - window_ms,
@@ -831,13 +851,14 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_claim_evidence
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND status = 'PENDING'
               AND claim_received_at_ms <= ?
               AND claim_received_at_ms >= ?
             ORDER BY claim_received_at_ms DESC
             """,
-            (event.group_id, notice_received_at_ms, notice_received_at_ms - window_ms),
+            (event.tenant_id, event.group_id, notice_received_at_ms, notice_received_at_ms - window_ms),
             ).fetchall()
 
         matched_claims: list[dict] = []
@@ -932,7 +953,12 @@ class SQLiteRuntimeRepository:
                     )
                 ]
             app_order_id = next(iter(unresolved_app_order_ids))
-            order_row = self.resolve_runtime_order_by_app_order_id(conn, event.group_id, app_order_id)
+            order_row = self.resolve_runtime_order_by_app_order_id(
+                conn,
+                event.tenant_id,
+                event.group_id,
+                app_order_id,
+            )
             if order_row is None:
                 return [
                     AuditEntry(
@@ -952,7 +978,7 @@ class SQLiteRuntimeRepository:
 
         audits: list[AuditEntry] = []
         for runtime_order_id, claim_group in grouped_claims.items():
-            order_row = self.load_order_by_id(conn, event.group_id, runtime_order_id)
+            order_row = self.load_order_by_id(conn, event.tenant_id, event.group_id, runtime_order_id)
             if order_row is None:
                 audits.append(
                     AuditEntry(
@@ -1021,12 +1047,13 @@ class SQLiteRuntimeRepository:
             """
             UPDATE runtime_order_states
             SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE order_id = ?
+            WHERE tenant_id = ? AND order_id = ?
             """,
             (
                 next_state.value,
                 notice_received_at_ms,
                 json.dumps(source_event_ids, ensure_ascii=False),
+                event.tenant_id,
                 order_row["order_id"],
             ),
         )
@@ -1041,6 +1068,7 @@ class SQLiteRuntimeRepository:
                 consumed_at_ms = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE source_event_id IN ({})
+              AND tenant_id = ?
               AND status = 'PENDING'
             """.format(",".join("?" for _ in matched_claims)),
             (
@@ -1048,6 +1076,7 @@ class SQLiteRuntimeRepository:
                 event.event_id,
                 notice_received_at_ms,
                 *(item["event_id"] for item in matched_claims),
+                event.tenant_id,
             ),
         )
         return [
@@ -1075,14 +1104,15 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_claim_evidence
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND status = 'PENDING'
               AND claim_received_at_ms <= ?
               AND claim_received_at_ms >= ?
             ORDER BY claim_received_at_ms DESC
             LIMIT 50
             """,
-            (event.group_id, notice_received_at_ms, notice_received_at_ms - window_ms),
+            (event.tenant_id, event.group_id, notice_received_at_ms, notice_received_at_ms - window_ms),
         ).fetchall()
 
         matched_rows = []
@@ -1097,7 +1127,12 @@ class SQLiteRuntimeRepository:
             order_row = None
             runtime_order_id = str(row["runtime_order_id"] or "").strip()
             if runtime_order_id:
-                order_row = self.load_order_by_id(conn, str(row["group_id"] or ""), runtime_order_id)
+                order_row = self.load_order_by_id(
+                    conn,
+                    str(row["tenant_id"] or event.tenant_id),
+                    str(row["group_id"] or ""),
+                    runtime_order_id,
+                )
             else:
                 resolved_order, _resolve_reason = self.resolve_runtime_order_for_loose_claim_at_dispatch(
                     conn,
@@ -1125,6 +1160,7 @@ class SQLiteRuntimeRepository:
                     consumed_at_ms = ?,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE source_event_id = ?
+                  AND tenant_id = ?
                   AND status = 'PENDING'
                 """,
                 (
@@ -1132,6 +1168,7 @@ class SQLiteRuntimeRepository:
                     event.event_id,
                     notice_received_at_ms,
                     row["source_event_id"],
+                    event.tenant_id,
                 ),
             )
 
@@ -1166,12 +1203,13 @@ class SQLiteRuntimeRepository:
                 """
                 UPDATE runtime_order_states
                 SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE order_id = ?
+                WHERE tenant_id = ? AND order_id = ?
                 """,
                 (
                     OrderLifecycleState.ASSIGNED_OR_UNAVAILABLE.value,
                     notice_received_at_ms,
                     json.dumps(source_event_ids, ensure_ascii=False),
+                    event.tenant_id,
                     order_row["order_id"],
                 ),
             )
@@ -1201,7 +1239,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state IN (?, ?, ?, ?, ?)
               AND first_seen_at_ms <= ?
               AND (
@@ -1212,6 +1251,7 @@ class SQLiteRuntimeRepository:
             LIMIT 100
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.ACTIVE.value,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -1303,7 +1343,12 @@ class SQLiteRuntimeRepository:
         runtime_order_id = str(claim_row["runtime_order_id"] or "").strip()
         if not runtime_order_id:
             return 0.03
-        order_row = self.load_order_by_id(conn, str(claim_row["group_id"] or ""), runtime_order_id)
+        order_row = self.load_order_by_id(
+            conn,
+            str(claim_row["tenant_id"] or ""),
+            str(claim_row["group_id"] or ""),
+            runtime_order_id,
+        )
         if order_row is None:
             return 0.0
         return 0.05 if self.order_has_source_dispatcher_key(conn, order_row, dispatch_key) else 0.03
@@ -1325,7 +1370,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state IN (?, ?)
               AND last_updated_at_ms <= ?
               AND last_updated_at_ms >= ?
@@ -1333,6 +1379,7 @@ class SQLiteRuntimeRepository:
             LIMIT 50
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.ACTIVE.value,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -1400,12 +1447,13 @@ class SQLiteRuntimeRepository:
                 """
                 UPDATE runtime_order_states
                 SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE order_id = ?
+                WHERE tenant_id = ? AND order_id = ?
                 """,
                 (
                     next_state.value,
                     notice_received_at_ms,
                     json.dumps(source_event_ids, ensure_ascii=False),
+                    event.tenant_id,
                     order_row["order_id"],
                 ),
             )
@@ -1450,7 +1498,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state IN (?, ?)
               AND last_updated_at_ms <= ?
               AND last_updated_at_ms >= ?
@@ -1459,6 +1508,7 @@ class SQLiteRuntimeRepository:
             LIMIT 20
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.ACTIVE.value,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -1513,12 +1563,13 @@ class SQLiteRuntimeRepository:
                 """
                 UPDATE runtime_order_states
                 SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE order_id = ?
+                WHERE tenant_id = ? AND order_id = ?
                 """,
                 (
                     next_state.value,
                     notice_received_at_ms,
                     json.dumps(source_event_ids, ensure_ascii=False),
+                    event.tenant_id,
                     order_row["order_id"],
                 ),
             )
@@ -1568,7 +1619,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND state = ?
               AND last_updated_at_ms <= ?
               AND last_updated_at_ms >= ?
@@ -1576,6 +1628,7 @@ class SQLiteRuntimeRepository:
             LIMIT 3
             """,
             (
+                event.tenant_id,
                 event.group_id,
                 OrderLifecycleState.CLAIM_ATTEMPTED.value,
                 notice_received_at_ms,
@@ -1609,12 +1662,13 @@ class SQLiteRuntimeRepository:
             """
             UPDATE runtime_order_states
             SET state = ?, last_updated_at_ms = ?, source_event_ids_json = ?, updated_at = CURRENT_TIMESTAMP
-            WHERE order_id = ?
+            WHERE tenant_id = ? AND order_id = ?
             """,
             (
                 OrderLifecycleState.IN_TRIP_CHECK.value,
                 notice_received_at_ms,
                 json.dumps(source_event_ids, ensure_ascii=False),
+                event.tenant_id,
                 order_row["order_id"],
             ),
         )
@@ -1673,6 +1727,7 @@ class SQLiteRuntimeRepository:
     def load_order_by_id(
         self,
         conn: sqlite3.Connection,
+        tenant_id: str,
         group_id: str,
         order_id: str | None,
     ) -> sqlite3.Row | None:
@@ -1682,14 +1737,15 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ? AND order_id = ?
+            WHERE tenant_id = ? AND group_id = ? AND order_id = ?
             """,
-            (group_id, order_id),
+            (tenant_id, group_id, order_id),
         ).fetchone()
 
     def resolve_runtime_order_by_app_order_id(
         self,
         conn: sqlite3.Connection,
+        tenant_id: str,
         group_id: str,
         app_order_id: str,
     ) -> sqlite3.Row | None:
@@ -1697,9 +1753,9 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ? AND order_id = ?
+            WHERE tenant_id = ? AND group_id = ? AND order_id = ?
             """,
-            (group_id, app_order_id),
+            (tenant_id, group_id, app_order_id),
         ).fetchone()
         if direct is not None:
             return direct
@@ -1708,9 +1764,9 @@ class SQLiteRuntimeRepository:
             """
             SELECT event_id, payload_json
             FROM runtime_events
-            WHERE group_id = ? AND tag IN ('SHADOW_EVIDENCE', 'FOREGROUND_MESSAGE_EVIDENCE')
+            WHERE tenant_id = ? AND group_id = ? AND tag IN ('SHADOW_EVIDENCE', 'FOREGROUND_MESSAGE_EVIDENCE')
             """,
-            (group_id,),
+            (tenant_id, group_id),
         ).fetchall()
         source_event_ids: set[str] = set()
         for row in event_rows:
@@ -1727,9 +1783,9 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_states
-            WHERE group_id = ?
+            WHERE tenant_id = ? AND group_id = ?
             """,
-            (group_id,),
+            (tenant_id, group_id),
         ).fetchall()
         matches = []
         for row in candidate_rows:
@@ -1827,14 +1883,20 @@ class SQLiteRuntimeRepository:
         now_ms: int,
         settle_ms: int,
         refresh_window_ms: int,
+        tenant_id: str | None = None,
     ) -> list[AuditEntry]:
+        tenant_clause = "AND tenant_id = ?" if tenant_id else ""
+        params: list[object] = [now_ms - settle_ms]
+        if tenant_id:
+            params.append(tenant_id)
         pools = conn.execute(
-            """
+            f"""
             SELECT * FROM runtime_order_pools
             WHERE status = 'OPEN' AND received_at_ms <= ?
+              {tenant_clause}
             ORDER BY received_at_ms ASC, pool_id ASC
             """,
-            (now_ms - settle_ms,),
+            params,
         ).fetchall()
         audits: list[AuditEntry] = []
         for pool in pools:
@@ -1865,7 +1927,8 @@ class SQLiteRuntimeRepository:
             """
             SELECT *
             FROM runtime_order_pools
-            WHERE group_id = ?
+            WHERE tenant_id = ?
+              AND group_id = ?
               AND dispatcher = ?
               AND status = 'FINALIZED'
               AND pool_id != ?
@@ -1876,6 +1939,7 @@ class SQLiteRuntimeRepository:
             LIMIT 1
             """,
             (
+                current_pool["tenant_id"],
                 current_pool["group_id"],
                 current_pool["dispatcher"],
                 current_pool["pool_id"],
@@ -1910,9 +1974,10 @@ class SQLiteRuntimeRepository:
                 """
                 SELECT *
                 FROM runtime_order_states
-                WHERE order_id = ? AND state IN (?, ?)
+                WHERE tenant_id = ? AND order_id = ? AND state IN (?, ?)
                 """,
                 (
+                    current_pool["tenant_id"],
                     previous_item["order_id"],
                     OrderLifecycleState.ACTIVE.value,
                     OrderLifecycleState.CLAIM_ATTEMPTED.value,
@@ -1926,11 +1991,12 @@ class SQLiteRuntimeRepository:
                 """
                 UPDATE runtime_order_states
                 SET state = ?, last_updated_at_ms = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE order_id = ?
+                WHERE tenant_id = ? AND order_id = ?
                 """,
                 (
                     next_state.value,
                     current_pool["received_at_ms"],
+                    current_pool["tenant_id"],
                     order["order_id"],
                 ),
             )
@@ -1956,19 +2022,25 @@ class SQLiteRuntimeRepository:
         conn: sqlite3.Connection,
         now_ms: int,
         ttl_ms: int,
+        tenant_id: str | None = None,
     ) -> list[AuditEntry]:
         cutoff_ms = now_ms - ttl_ms
+        tenant_clause = "AND tenant_id = ?" if tenant_id else ""
+        params: list[object] = [
+            OrderLifecycleState.ACTIVE.value,
+            OrderLifecycleState.CLAIM_ATTEMPTED.value,
+            cutoff_ms,
+        ]
+        if tenant_id:
+            params.append(tenant_id)
         rows = conn.execute(
-            """
+            f"""
             SELECT *
             FROM runtime_order_states
             WHERE state IN (?, ?) AND first_seen_at_ms <= ?
+              {tenant_clause}
             """,
-            (
-                OrderLifecycleState.ACTIVE.value,
-                OrderLifecycleState.CLAIM_ATTEMPTED.value,
-                cutoff_ms,
-            ),
+            params,
         ).fetchall()
         audits: list[AuditEntry] = []
         for row in rows:
@@ -1977,11 +2049,12 @@ class SQLiteRuntimeRepository:
                 """
                 UPDATE runtime_order_states
                 SET state = ?, last_updated_at_ms = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE order_id = ?
+                WHERE tenant_id = ? AND order_id = ?
                 """,
                 (
                     OrderLifecycleState.EXPIRED.value,
                     now_ms,
+                    row["tenant_id"],
                     row["order_id"],
                 ),
             )
@@ -2038,7 +2111,8 @@ def has_prior_pool_with_same_items(
         """
         SELECT *
         FROM runtime_order_pools
-        WHERE group_id = ?
+        WHERE tenant_id = ?
+          AND group_id = ?
           AND dispatcher = ?
           AND status = 'FINALIZED'
           AND pool_id != ?
@@ -2049,6 +2123,7 @@ def has_prior_pool_with_same_items(
         LIMIT 5
         """,
         (
+            previous_pool["tenant_id"],
             previous_pool["group_id"],
             previous_pool["dispatcher"],
             previous_pool["pool_id"],

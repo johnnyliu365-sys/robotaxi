@@ -48,7 +48,10 @@ runtime_exports_from_a
 _runtime_claim_session_fix_stage
 
 training_data
-data
+data/*
+!data/order_extraction/
+!data/order_extraction/*.json
+!data/order_extraction/*.jsonl
 docker-data
 robotaxi_ml
 models
@@ -63,6 +66,9 @@ Logic_engine/training_data
 *.onnx
 *.pkl
 *.joblib
+!data/order_extraction/
+!data/order_extraction/*.json
+!data/order_extraction/*.jsonl
 
 *.zip
 *.rar

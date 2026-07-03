@@ -21,6 +21,10 @@ def normalize_order_match_text(value: str | None) -> str:
     return normalize_text(text)
 
 
+def make_tenant_group_key(tenant_id: str | None, group_id: str | None) -> str:
+    return f"{normalize_text(tenant_id)}:{normalize_text(group_id)}"
+
+
 def make_fingerprint(group_id: str, pickup_text: str, dropoff_text: str | None) -> str:
     raw = "|".join(
         [
@@ -30,6 +34,15 @@ def make_fingerprint(group_id: str, pickup_text: str, dropoff_text: str | None) 
         ]
     )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def make_order_fingerprint(
+    tenant_id: str | None,
+    group_id: str | None,
+    pickup_text: str,
+    dropoff_text: str | None,
+) -> str:
+    return make_fingerprint(make_tenant_group_key(tenant_id, group_id), pickup_text, dropoff_text)
 
 
 def make_event_id(*parts: object) -> str:

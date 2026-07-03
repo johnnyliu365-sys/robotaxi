@@ -3592,6 +3592,52 @@ class RuntimeContextTest(unittest.TestCase):
             self.assertEqual(claim_count, 0)
             self.assertIn("forced parser failure", result["processing_error"])
 
+    def test_same_group_same_order_is_isolated_by_tenant(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = os.path.join(tmp, "runtime.db")
+            service = RuntimeContextService(db_path)
+            group = "MW主群"
+            pickup = "中山區南京東路二段137號"
+            dropoff = "板橋區文化路一段146號"
+            raw = "MW市區單\n上車●中山區南京東路二段137號\n目地：板橋區文化路一段146號"
+
+            service.record_system_log(
+                {"auth_code": "TENANT_A", "device_uid": "device-a"},
+                "SHADOW_EVIDENCE",
+                shadow_message(1_000, "same-notification", pickup, dropoff, 1, raw, group=group),
+            )
+            service.record_system_log(
+                {"auth_code": "TENANT_B", "device_uid": "device-b"},
+                "SHADOW_EVIDENCE",
+                shadow_message(1_100, "same-notification", pickup, dropoff, 1, raw, group=group),
+            )
+
+            conn = service.repository.connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT tenant_id, order_id, source_event_ids_json
+                    FROM runtime_order_states
+                    WHERE group_name = ?
+                    ORDER BY tenant_id
+                    """,
+                    (group,),
+                ).fetchall()
+                audit_rows = conn.execute(
+                    """
+                    SELECT reason, COUNT(*) AS count
+                    FROM runtime_audit_entries
+                    GROUP BY reason
+                    """
+                ).fetchall()
+            finally:
+                conn.close()
+
+            self.assertEqual([row["tenant_id"] for row in rows], ["TENANT_A", "TENANT_B"])
+            self.assertEqual(len({row["order_id"] for row in rows}), 2)
+            self.assertEqual({row["reason"]: row["count"] for row in audit_rows}.get("exact_fingerprint_match"), None)
+            self.assertTrue(all(row["source_event_ids_json"] for row in rows))
+
 
 if __name__ == "__main__":
     unittest.main()

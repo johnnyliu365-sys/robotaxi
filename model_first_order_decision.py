@@ -143,9 +143,9 @@ def build_decision_from_model(order: Any, parser_keys: set[tuple[str, str, str]]
         reason,
         "parser_agree" if key in parser_keys else "parser_diff",
     ]
-    can_auto_reply = bool(is_order and pickup and confidence >= 0.70)
-    likely_truncated = bool(is_order and not pickup)
-    failure_reason = "" if can_auto_reply else ("model_low_confidence_or_missing_pickup" if is_order else "model_no_order")
+    can_auto_reply = bool(is_order and pickup and dropoff and confidence >= 0.70)
+    likely_truncated = bool(is_order and (not pickup or not dropoff))
+    failure_reason = "" if can_auto_reply else ("model_low_confidence_or_incomplete_order" if is_order else "model_no_order")
     return BackendOrderDecision(
         is_order=is_order,
         pickup=pickup,

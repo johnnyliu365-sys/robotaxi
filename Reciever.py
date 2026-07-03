@@ -60,7 +60,7 @@ DRIVER_MAPS_API_KEY = normalize_env_api_key(os.getenv("DRIVER_MAPS_API_KEY"))
 ONBOARDING_BOT_TOKEN = os.getenv("ONBOARDING_BOT_TOKEN", "").strip()
 OWNER_TELEGRAM_CHAT_IDS = [
     item.strip()
-    for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "6456903775")).split(",")
+    for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "")).split(",")
     if item.strip()
 ]
 REPORT_BOT_TOKEN = os.getenv("ROBOTAXI_REPORT_BOT_TOKEN", os.getenv("REPORT_BOT_TOKEN", "")).strip()
@@ -68,7 +68,7 @@ REPORT_TELEGRAM_CHAT_IDS = [
     item.strip()
     for item in os.getenv(
         "ROBOTAXI_REPORT_CHAT_ID",
-        os.getenv("REPORT_TELEGRAM_CHAT_ID", os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "6456903775"))),
+        os.getenv("REPORT_TELEGRAM_CHAT_ID", os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", ""))),
     ).split(",")
     if item.strip()
 ]
@@ -100,6 +100,12 @@ except ValueError:
     REQUEST_SIGNATURE_MAX_SKEW_MS = 300000
 REQUEST_SIGNATURE_NONCES = {}
 REQUEST_SIGNATURE_NONCES_LOCK = threading.Lock()
+ENABLE_DEFAULT_CLIENT_TOKENS = os.getenv("ROBOTAXI_ENABLE_DEFAULT_CLIENT_TOKENS", "0").lower() in ("1", "true", "yes")
+MODEL_FIRST_ALLOWED_AUTH_CODES = {
+    code.strip().upper()
+    for code in os.getenv("ROBOTAXI_MODEL_FIRST_AUTH_CODES", "TEST999").split(",")
+    if code.strip()
+}
 
 def normalize_sha256(value):
     return (value or "").strip().replace(":", "").replace(" ", "").upper()
@@ -895,6 +901,15 @@ def require_developer_or_b_machine(payload=None):
         }, None
     return require_developer_client(payload)
 
+def can_use_model_first_resolver(client):
+    auth_code = str((client or {}).get("auth_code") or "").strip().upper()
+    role = str((client or {}).get("role") or "").strip().lower()
+    return (
+        bool((client or {}).get("can_debug"))
+        and role in ("developer", "admin")
+        and auth_code in MODEL_FIRST_ALLOWED_AUTH_CODES
+    )
+
 def client_maps_api_key(client):
     auth_code = (client or {}).get("auth_code", "").strip().upper()
     if not auth_code:
@@ -1411,7 +1426,7 @@ def api_geocode():
 @app.route('/api/cache_geocode', methods=['POST'])
 def api_cache_geocode():
     data = request.get_json(silent=True) or {}
-    client, error = require_client_binding(data)
+    client, error = require_developer_or_b_machine(data)
     if error:
         return error
 
@@ -1559,7 +1574,11 @@ def notification_resolve():
             "message": "missing raw_text"
         }), 400
     try:
-        use_model_first = app_build_type == "debug" and resolve_notification_model_first is not None
+        use_model_first = (
+            app_build_type == "debug"
+            and resolve_notification_model_first is not None
+            and can_use_model_first_resolver(client)
+        )
         if use_model_first:
             result = resolve_notification_model_first(
                 raw_text=raw_text,
@@ -1791,12 +1810,19 @@ def get_runtime_active_orders():
     }
     service = get_runtime_context_service()
     should_sweep = request.args.get('sweep', '').strip().lower() in {'1', 'true', 'yes'}
-    if should_sweep and service is not None:
+    can_sweep = client.get("role") in ("developer", "admin")
+    if should_sweep and service is not None and can_sweep:
         try:
             sweep_result = service.finalize_stale_pools()
         except Exception as e:
             logging.warning(f"runtime context pool finalize ignored: {e}")
             sweep_result = {"finalized": False, "error": str(e)}
+    elif should_sweep and not can_sweep:
+        sweep_result = {
+            "finalized": False,
+            "trigger": "read_endpoint_skipped",
+            "reason": "developer_role_required_for_sweep",
+        }
     group_id = request.args.get('group_id')
     limit = int(request.args.get('limit', 200))
     where = ["state IN ('ACTIVE', 'CLAIM_ATTEMPTED')"]
@@ -1951,6 +1977,7 @@ def runtime_app_order_ids_for_sources(conn, source_event_ids_json):
     return app_order_ids
 
 def init_db():
+    ensure_runtime_context_schema()
     with get_db() as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
@@ -2035,11 +2062,12 @@ def init_db():
                 conn.execute(f"ALTER TABLE client_devices ADD COLUMN {col_name} {col_type}")
 
         now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        for auth_code, role, display_name, can_upload, can_debug, expires_at, note in DEFAULT_CLIENT_TOKENS:
-            conn.execute("""INSERT OR IGNORE INTO client_tokens
-                         (auth_code, role, display_name, is_active, can_upload, can_debug, expires_at, created_at, updated_at, note)
-                         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
-                         (auth_code, role, display_name, can_upload, can_debug, expires_at, now, now, note))
+        if ENABLE_DEFAULT_CLIENT_TOKENS:
+            for auth_code, role, display_name, can_upload, can_debug, expires_at, note in DEFAULT_CLIENT_TOKENS:
+                conn.execute("""INSERT OR IGNORE INTO client_tokens
+                             (auth_code, role, display_name, is_active, can_upload, can_debug, expires_at, created_at, updated_at, note)
+                             VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
+                             (auth_code, role, display_name, can_upload, can_debug, expires_at, now, now, note))
 
         loc_cols = [
             ("device_uid", "TEXT"),
@@ -2096,7 +2124,6 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_runtime_pools_status_ts ON runtime_order_pools (status, received_at_ms, pool_id);")
 
         conn.commit()
-    ensure_runtime_context_schema()
     logging.info(f"[*] Robotaxi v2.6 就緒：{DB_NAME}")
 
 if __name__ == '__main__':

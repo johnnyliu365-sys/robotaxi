@@ -81,11 +81,19 @@ GET /client_config
 
 ## Token Registry
 
-`Reciever.py` also creates `client_tokens`.
+`Reciever.py` creates the `client_tokens` table.
 
 This is the backend permission table. The app only sends the token; the A-machine decides whether that token is valid.
 
-Default seed tokens:
+Production default:
+
+```text
+ROBOTAXI_ENABLE_DEFAULT_CLIENT_TOKENS=0
+```
+
+With the production default, no developer or driver token is auto-created on a fresh DB. Tokens must be created through the onboarding/admin flow or an explicit maintenance script.
+
+Development-only seed tokens:
 
 | Token | Role | Purpose |
 |---|---|---|
@@ -93,6 +101,12 @@ Default seed tokens:
 | `TEST001` | `driver` | Pilot driver 001 |
 | `TEST002` | `driver` | Pilot driver 002 |
 | `TEST003` | `driver` | Pilot driver 003 |
+
+Only enable those seeds in a local throwaway DB:
+
+```text
+ROBOTAXI_ENABLE_DEFAULT_CLIENT_TOKENS=1
+```
 
 Important rule:
 
@@ -102,6 +116,12 @@ client_devices controls which phone UID the token is bound to.
 ```
 
 `TEST999` is for development and debug identification. It should not be used as an admin credential inside the APK.
+
+Model-first debug resolving is not controlled by the APK-reported build type alone. The backend also requires a token with `can_debug=1`, an admin/developer role, and membership in:
+
+```text
+ROBOTAXI_MODEL_FIRST_AUTH_CODES=TEST999
+```
 
 Suggested fields:
 
