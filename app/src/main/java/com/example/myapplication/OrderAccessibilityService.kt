@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.LinkedHashSet
 
-class OrderAccessibilityService : AccessibilityService() {
+class A2 : AccessibilityService() {
 
     private var lastJumpTime = 0L
     private var mentionRetryOrderId = ""
@@ -22,15 +22,16 @@ class OrderAccessibilityService : AccessibilityService() {
     companion object {
         private const val LINE_PACKAGE_NAME = "jp.naver.line.android"
         private const val MIN_TASK_GAP_MS = 650L
-        private const val LINE_INPUT_RETRY_DELAY_MS = 60L
-        private const val LINE_INPUT_RETRY_LIMIT = 18
+        private val LINE_INPUT_RETRY_DELAY_MS = BuildConfig.LINE_INPUT_RETRY_DELAY_MS
+        private val LINE_INPUT_RETRY_LIMIT = BuildConfig.LINE_INPUT_RETRY_LIMIT
         private const val LINE_BOTTOM_SCROLL_DELAY_MS = 90L
         private const val LINE_BOTTOM_SCROLL_RETRY_LIMIT = 8
         private const val LINE_STABLE_SCREEN_REQUIRED = 2
-        private const val MENTION_MENU_SCAN_LIMIT = 50
+        private val MENTION_FALLBACK_SCAN_THRESHOLD = BuildConfig.MENTION_FALLBACK_SCAN_THRESHOLD
+        private val MENTION_MENU_SCAN_LIMIT = BuildConfig.MENTION_MENU_SCAN_LIMIT
         private const val MAX_MENTION_ATTEMPTS = 2
-        private const val MENTION_RETRY_DELAY_MS = 90L
-        private const val MENTION_SELECTED_SETTLE_MS = 180L
+        private val MENTION_RETRY_DELAY_MS = BuildConfig.MENTION_RETRY_DELAY_MS
+        private val MENTION_SELECTED_SETTLE_MS = BuildConfig.MENTION_SELECTED_SETTLE_MS
         private const val SEND_AFTER_ETA_PASTE_DELAY_MS = 90L
         private const val CAR_CARD_AFTER_REPLY_DELAY_MS = 350L
         private const val CAR_CARD_SEND_DELAY_MS = 240L
@@ -61,7 +62,10 @@ class OrderAccessibilityService : AccessibilityService() {
                 if (targetOrderId.isEmpty() || targetOrderId == OrderRepository.lastProcessedOrderId) return
 
                 logLineEventDiagnostic(targetOrderId, event, now)
-                OrderRepository.recordAutomationTiming(targetOrderId, "line_event_accepted")
+                OrderRepository.recordAutomationTiming(
+                    targetOrderId,
+                    WireLog.stage({ "line_event_accepted" }, WireLog.S_LINE_EVENT_ACCEPTED)
+                )
                 waitForLineInputAndExecute(targetOrderId)
             }
         }
@@ -199,7 +203,7 @@ class OrderAccessibilityService : AccessibilityService() {
         return emitForegroundEvidence(
             signature = "claim|$group|$senderGuess|$text|$receivedAtMs",
             message = listOf(
-                "classification=FOREGROUND_CLAIM_REPLY",
+                WireLog.cls(WireLog.C_FOREGROUND_CLAIM_REPLY),
                 "group=${safeField(group, 120)}",
                 "sender_guess=${safeField(senderGuess, 80)}",
                 "dispatcher=${safeField(senderGuess, 80)}",
@@ -207,7 +211,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 "reply_received_at_ms=$receivedAtMs",
                 "visible_index=$visibleIndex",
                 "match_status=$matchStatus",
-                "nearby_order_count=${candidates.map { it.orderId }.distinct().size}",
+                "n1=${candidates.map { it.orderId }.distinct().size}",
                 "keyword_matched_order_count=${keywordCandidates.map { it.orderId }.distinct().size}",
                 "matched_order_id=${safeField(matchedOrder?.orderId.orEmpty(), 120)}",
                 "matched_pickup=${safeField(matchedOrder?.pickup.orEmpty(), 120)}",
@@ -236,7 +240,7 @@ class OrderAccessibilityService : AccessibilityService() {
         return emitForegroundEvidence(
             signature = "dispatch|$group|$senderGuess|$trimmed|$receivedAtMs",
             message = listOf(
-                "classification=FOREGROUND_DISPATCH_MENTION",
+                WireLog.cls(WireLog.C_FOREGROUND_DISPATCH_MENTION),
                 "group=${safeField(group, 120)}",
                 "sender_guess=${safeField(senderGuess, 80)}",
                 "dispatcher=${safeField(senderGuess, 80)}",
@@ -264,7 +268,7 @@ class OrderAccessibilityService : AccessibilityService() {
         return emitForegroundEvidence(
             signature = "order|$group|${parsed.pickup}|${parsed.destination}|$text",
             message = listOf(
-                "classification=FOREGROUND_ORDER",
+                WireLog.cls(WireLog.C_FOREGROUND_ORDER),
                 "order_id=$foregroundOrderId",
                 "group=${safeField(group, 120)}",
                 "sender_guess=${safeField(senderGuess, 80)}",
@@ -276,7 +280,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 "pickup=${safeField(parsed.pickup, 160)}",
                 "dropoff=${safeField(parsed.destination, 160)}",
                 "remarks=${safeField(parsed.remarks, 180)}",
-                "risk_flags=${parsed.riskFlags.joinToString(",")}"
+                "k1=${parsed.riskFlags.joinToString(",")}"
             ).joinToString("; ")
         )
     }
@@ -294,7 +298,7 @@ class OrderAccessibilityService : AccessibilityService() {
                 break
             }
         }
-        OrderRepository.sendLogToServer("FOREGROUND_MESSAGE_EVIDENCE", message)
+        OrderRepository.sendLogToServer(WireLog.FOREGROUND_MESSAGE, message)
         return true
     }
 
@@ -347,13 +351,13 @@ class OrderAccessibilityService : AccessibilityService() {
     private fun waitForLineInputAndExecute(orderId: String, attempt: Int = 0) {
         val root = rootInActiveWindow
         if (root != null && findEditText(root) != null) {
-            OrderRepository.recordAutomationTiming(orderId, "line_input_found", "attempt=$attempt")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ WireLog.dbg("line", "input", "found") }, WireLog.S_LINE_INPUT_FOUND), "attempt=$attempt")
             waitForLineBottomAndExecute(orderId)
             return
         }
 
         if (attempt >= LINE_INPUT_RETRY_LIMIT) {
-            OrderRepository.recordAutomationTiming(orderId, "line_input_timeout", "attempt=$attempt")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "line_input_timeout" }, WireLog.S_LINE_INPUT_TIMEOUT), "attempt=$attempt")
             logLineJumpDiagnostic(orderId, root, attempt)
             executeStrictAutomation(root, orderId)
             return
@@ -367,7 +371,7 @@ class OrderAccessibilityService : AccessibilityService() {
     private fun waitForLineBottomAndExecute(orderId: String) {
         val root = rootInActiveWindow
         if (root == null || findEditText(root) == null) {
-            OrderRepository.recordAutomationTiming(orderId, "line_bottom_force_failed", "missing_input=true")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "line_bottom_force_failed" }, WireLog.S_LINE_BOTTOM_FORCE_FAILED), "missing_input=true")
             executeStrictAutomation(root, orderId)
             return
         }
@@ -375,7 +379,7 @@ class OrderAccessibilityService : AccessibilityService() {
         val scrolled = scrollConversationToBottom(root)
         OrderRepository.recordAutomationTiming(
             orderId,
-            "line_bottom_forced",
+            WireLog.stage({ "line_bottom_forced" }, WireLog.S_LINE_BOTTOM_FORCED),
             "scrolled=$scrolled"
         )
         executeStrictAutomation(rootInActiveWindow ?: root, orderId)
@@ -385,7 +389,7 @@ class OrderAccessibilityService : AccessibilityService() {
         val root = rootInActiveWindow
         val clickToLineEvent = if (lastJumpRequestedAtMs > 0L) now - lastJumpRequestedAtMs else -1L
         OrderRepository.sendLogToServer(
-            "LINE_EVENT_DIAGNOSTIC",
+            WireLog.LINE_EVENT_DIAGNOSTIC,
             listOf(
                 "order_id=${safeLog(orderId, 80)}",
                 "event_type=${event.eventType}",
@@ -402,7 +406,7 @@ class OrderAccessibilityService : AccessibilityService() {
         val currentRoot = root ?: rootInActiveWindow
         val snapshot = buildLineScreenSnapshot(currentRoot)
         OrderRepository.sendLogToServer(
-            "LINE_JUMP_DIAGNOSTIC",
+            WireLog.LINE_JUMP_DIAGNOSTIC,
             listOf(
                 "order_id=${safeLog(orderId, 80)}",
                 "group=${safeLog(OrderRepository.activeGroupName, 80)}",
@@ -534,7 +538,11 @@ class OrderAccessibilityService : AccessibilityService() {
 
     private fun executeStrictAutomation(root: AccessibilityNodeInfo?, orderId: String) {
         if (!OrderRepository.isAutomaticSendingAllowed()) {
-            OrderRepository.recordAutomationTiming(orderId, "automation_blocked", "automation_disabled")
+            OrderRepository.recordAutomationTiming(
+                orderId,
+                WireLog.stage({ "automation_blocked" }, WireLog.S_AUTOMATION_BLOCKED),
+                WireLog.reason({ "automation_disabled" }, WireLog.R_AUTOMATION_DISABLED)
+            )
             finalizeTask(orderId)
             return
         }
@@ -542,10 +550,14 @@ class OrderAccessibilityService : AccessibilityService() {
         if (currentRoot.packageName?.toString() != LINE_PACKAGE_NAME) {
             OrderRepository.recordAutomationTiming(
                 orderId,
-                "automation_blocked",
-                "wrong_package_on_execute=${currentRoot.packageName}"
+                WireLog.stage({ "automation_blocked" }, WireLog.S_AUTOMATION_BLOCKED),
+                "${WireLog.reason({ "wrong_package_on_execute" }, WireLog.R_WRONG_PACKAGE_ON_EXECUTE)}=${currentRoot.packageName}"
             )
-            OrderRepository.recordAttemptSendResult(orderId, "prefill_hold", "wrong_package_on_execute")
+            OrderRepository.recordAttemptSendResult(
+                orderId,
+                WireLog.reason({ WireLog.dbg("prefill", "hold") }, WireLog.R_PREFILL_HOLD),
+                WireLog.reason({ "wrong_package_on_execute" }, WireLog.R_WRONG_PACKAGE_ON_EXECUTE)
+            )
             finalizeTask(orderId)
             return
         }
@@ -554,7 +566,7 @@ class OrderAccessibilityService : AccessibilityService() {
             mentionRetryOrderId = orderId
             mentionRetryCount = 0
         }
-        OrderRepository.recordAutomationTiming(orderId, "automation_started")
+        OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "automation_started" }, WireLog.S_AUTOMATION_STARTED))
         
         // Clear the input before automation to avoid leftover text.
         val argsClear = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "") }
@@ -581,7 +593,7 @@ class OrderAccessibilityService : AccessibilityService() {
             // 輸入 @ 觸發 LINE 建議選單
             val argsAt = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "@") }
             inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, argsAt)
-            OrderRepository.recordAutomationTiming(orderId, "mention_trigger_inserted")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_trigger_inserted" }, WireLog.S_MENTION_TRIGGER_INSERTED))
 
             var scanCount = 0
             var mentionMenuSeenLogged = false
@@ -593,17 +605,17 @@ class OrderAccessibilityService : AccessibilityService() {
                     val hasMenu = hasSuggestionMenu(menuRoot)
                     if (hasMenu && !mentionMenuSeenLogged) {
                         mentionMenuSeenLogged = true
-                        OrderRepository.recordAutomationTiming(orderId, "mention_menu_seen", "scanCount=$scanCount")
+                        OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_menu_seen" }, WireLog.S_MENTION_MENU_SEEN), "scanCount=$scanCount")
                     }
                      
-                    if (hasMenu || scanCount >= 15) {
+                    if (hasMenu || scanCount >= MENTION_FALLBACK_SCAN_THRESHOLD) {
                         val menuOption = findMentionOption(rootInActiveWindow ?: currentRoot, dispatcher, hasMenu)
                         if (menuOption != null) {
-                            OrderRepository.recordAutomationTiming(orderId, "mention_candidate_found", "scanCount=$scanCount")
+                            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ WireLog.dbg("mention", "candidate", "found") }, WireLog.S_MENTION_CANDIDATE_FOUND), "scanCount=$scanCount")
                             var clickable = menuOption
                             while (clickable != null && !clickable.isClickable) clickable = clickable.parent
                             val clicked = clickMentionOptionReplacingTrigger(inputNode, clickable)
-                            OrderRepository.recordAutomationTiming(orderId, "mention_candidate_clicked", "clicked=$clicked; scanCount=$scanCount")
+                            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_candidate_clicked" }, WireLog.S_MENTION_CANDIDATE_CLICKED), "clicked=$clicked; scanCount=$scanCount")
                             if (!clicked) {
                                 sendMentionTrace(
                                     reason = if (clickable == null) "mention_option_not_clickable" else "mention_option_click_failed",
@@ -649,18 +661,18 @@ class OrderAccessibilityService : AccessibilityService() {
                                  }
                                   if (mentionOnly) {
                                       OrderRepository.activeMentionVerified = true
-                                      OrderRepository.recordAutomationTiming(orderId, "mention_completed", "mentionOnly=true; scanCount=$scanCount")
+                                      OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_completed" }, WireLog.S_MENTION_COMPLETED), "mentionOnly=true; scanCount=$scanCount")
                                       OrderRepository.recordAttemptSendResult(orderId, "jump_only", "mention_only")
                                       finalizeTask(orderId)
                                       return@postDelayed
                                   }
                                   OrderRepository.activeMentionVerified = true
-                                  OrderRepository.recordAutomationTiming(orderId, "mention_completed", "scanCount=$scanCount")
+                                  OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_completed" }, WireLog.S_MENTION_COMPLETED), "scanCount=$scanCount")
                                   val roadPart = " ${OrderRepository.activeRoadName}"
                                   val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                   cm.setPrimaryClip(ClipData.newPlainText("road", roadPart))
                                  finalInput?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                                OrderRepository.recordAutomationTiming(orderId, "road_pasted", "withMention=true")
+                                OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "road_pasted" }, WireLog.S_ROAD_PASTED), "withMention=true")
                                 waitForApiAndFinalize(orderId, group)
                             }, MENTION_SELECTED_SETTLE_MS)
                         } else {
@@ -675,7 +687,7 @@ class OrderAccessibilityService : AccessibilityService() {
                                 )
                                 fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot)
                             } else {
-                                if (scanCount == 15) {
+                                if (scanCount == MENTION_FALLBACK_SCAN_THRESHOLD) {
                                     sendMentionTrace(
                                         reason = "mention_option_not_found_keep_waiting",
                                         orderId = orderId,
@@ -698,17 +710,17 @@ class OrderAccessibilityService : AccessibilityService() {
             handler.post(scanRunnable)
         } else {
             if (mentionOnly) {
-                OrderRepository.recordAutomationTiming(orderId, "mention_skipped_mw", "mentionOnly=true")
+                OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_skipped_mw" }, WireLog.S_MENTION_SKIPPED_NO_MENTION_GROUP), "mentionOnly=true")
                 OrderRepository.recordAttemptSendResult(orderId, "jump_only", "mention_only")
                 finalizeTask(orderId)
                 return
             }
-            OrderRepository.recordAutomationTiming(orderId, "mention_skipped_mw")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "mention_skipped_mw" }, WireLog.S_MENTION_SKIPPED_NO_MENTION_GROUP))
             val roadPart = " ${OrderRepository.activeRoadName}"
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("road", roadPart))
             inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            OrderRepository.recordAutomationTiming(orderId, "road_pasted", "withMention=false")
+            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "road_pasted" }, WireLog.S_ROAD_PASTED), "withMention=false")
             waitForApiAndFinalize(orderId, group)
         }
     }
@@ -747,7 +759,7 @@ class OrderAccessibilityService : AccessibilityService() {
         mentionRetryCount++
         OrderRepository.recordAutomationTiming(
             orderId,
-            "mention_retry_started",
+            WireLog.stage({ "mention_retry_started" }, WireLog.S_MENTION_RETRY_STARTED),
             "retry=$mentionRetryCount; reason=$reason"
         )
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
@@ -777,7 +789,7 @@ class OrderAccessibilityService : AccessibilityService() {
         }
         OrderRepository.recordAutomationTiming(
             orderId,
-            "mention_retry_failed_hold",
+            WireLog.stage({ "mention_retry_failed_hold" }, WireLog.S_MENTION_RETRY_FAILED_HOLD),
             "attempts=$MAX_MENTION_ATTEMPTS; reason=mention_auto_failed"
         )
         stopWithUnverifiedMention(orderId, group, dispatcher, root, "mention_auto_failed")
@@ -803,7 +815,7 @@ class OrderAccessibilityService : AccessibilityService() {
         }
         OrderRepository.recordAutomationTiming(
             orderId,
-            "mention_retry_failed_hold",
+            WireLog.stage({ "mention_retry_failed_hold" }, WireLog.S_MENTION_RETRY_FAILED_HOLD),
             "attempts=$MAX_MENTION_ATTEMPTS; reason=$reason"
         )
         OrderRepository.activeHoldForReview = true
@@ -838,7 +850,7 @@ class OrderAccessibilityService : AccessibilityService() {
             return
         }
         val startTime = System.currentTimeMillis()
-        OrderRepository.recordAutomationTiming(orderId, "eta_wait_started")
+        OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "eta_wait_started" }, WireLog.S_ETA_WAIT_STARTED))
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         
         val checkApi = object : Runnable {
@@ -869,11 +881,11 @@ class OrderAccessibilityService : AccessibilityService() {
                     }
                     OrderRepository.recordAutomationTiming(
                         orderId,
-                        "eta_pasted",
+                        WireLog.stage({ "eta_pasted" }, WireLog.S_ETA_PASTED),
                         "source=$etaSource; hold=${OrderRepository.activeHoldForReview}; value=${etaText.take(20)}"
                     )
                     OrderRepository.sendLogToServer(
-                        "ETA_REPLY_PREPARED",
+                        WireLog.ETA_REPLY_PREPARED,
                         "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}; hold=${OrderRepository.activeHoldForReview}"
                     )
                     
@@ -881,23 +893,31 @@ class OrderAccessibilityService : AccessibilityService() {
                         handler.postDelayed({
                             val clicked = findSendButton(rootInActiveWindow ?: return@postDelayed)
                                 ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                            OrderRepository.recordAutomationTiming(orderId, "send_clicked", "clicked=$clicked")
+                            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "send_clicked" }, WireLog.S_SEND_CLICKED), "clicked=$clicked")
                             OrderRepository.recordAttemptSendResult(
                                 orderId = orderId,
                                 sendResult = if (clicked) "auto_reply_sent" else "send_button_not_found",
                                 holdReason = if (clicked) "" else "send_button_not_found"
                             )
                             OrderRepository.sendLogToServer(
-                                "ETA_REPLY_SENT",
+                                WireLog.ETA_REPLY_SENT,
                                 "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}; clicked=$clicked"
                             )
                             sendCarCardFinal(group, orderId)
                         }, SEND_AFTER_ETA_PASTE_DELAY_MS)
                     } else {
-                        val holdReason = if (OrderRepository.isDebugMode) "debug_mode" else "active_hold_for_review"
-                        OrderRepository.recordAttemptSendResult(orderId, "prefill_hold", holdReason)
+                        val holdReason = if (OrderRepository.isDebugMode) {
+                            WireLog.reason({ "debug_mode" }, WireLog.R_DEBUG_MODE)
+                        } else {
+                            WireLog.reason({ "active_hold_for_review" }, WireLog.R_ACTIVE_HOLD_FOR_REVIEW)
+                        }
+                        OrderRepository.recordAttemptSendResult(
+                            orderId,
+                            WireLog.reason({ WireLog.dbg("prefill", "hold") }, WireLog.R_PREFILL_HOLD),
+                            holdReason
+                        )
                         OrderRepository.sendLogToServer(
-                            "ETA_REPLY_HELD",
+                            WireLog.ETA_REPLY_HELD,
                             "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}"
                         )
                         finalizeTask(orderId)
@@ -918,7 +938,7 @@ class OrderAccessibilityService : AccessibilityService() {
         reason: String
     ) {
         sendMentionTrace(
-            reason = "${reason}_manual_payload_hold",
+            reason = "${reason}_${WireLog.reason({ WireLog.dbg("manual", "payload", "hold") }, WireLog.R_MANUAL_PAYLOAD_HOLD)}",
             orderId = orderId,
             group = group,
             dispatcher = dispatcher,
@@ -1081,7 +1101,7 @@ class OrderAccessibilityService : AccessibilityService() {
             .joinToString(" | ")
             .ifBlank { "(none)" }
         OrderRepository.sendLogToServer(
-            "MENTION_TRACE",
+            WireLog.MENTION_TRACE,
             listOf(
                 "reason=$reason",
                 "orderId=$orderId",
@@ -1097,7 +1117,7 @@ class OrderAccessibilityService : AccessibilityService() {
         )
         if (isMentionFailureReason(reason)) {
             OrderRepository.sendLogToServer(
-                "MENTION_FAIL_DIAGNOSTIC",
+                WireLog.MENTION_FAIL_DIAGNOSTIC,
                 listOf(
                     "reason=$reason",
                     "order_id=${safeLog(orderId, 80)}",
@@ -1121,13 +1141,14 @@ class OrderAccessibilityService : AccessibilityService() {
             reason.contains("not_found_before_fallback", ignoreCase = true) ||
             reason.contains("duplicate", ignoreCase = true) ||
             reason.contains("suspicious", ignoreCase = true) ||
-            reason.contains("manual_payload_hold", ignoreCase = true) ||
+            reason.contains(WireLog.R_MANUAL_PAYLOAD_HOLD, ignoreCase = true) ||
+            (BuildConfig.DEBUG && reason.contains(WireLog.dbg("manual", "payload", "hold"), ignoreCase = true)) ||
             reason.contains("hold_current_input", ignoreCase = true)
     }
 
     private fun sendInputStateDiagnostic(orderId: String, reason: String, inputText: String) {
         OrderRepository.sendLogToServer(
-            "INPUT_STATE_DIAGNOSTIC",
+            WireLog.INPUT_STATE_DIAGNOSTIC,
             listOf(
                 "reason=$reason",
                 "order_id=${safeLog(orderId, 80)}",

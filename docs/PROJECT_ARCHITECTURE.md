@@ -1,60 +1,73 @@
 # Robotaxi Project Architecture
 
-Updated: 2026-06-23
+Updated: 2026-06-24
 
 This document describes the current Robotaxi architecture as a maintainable project map. It is intended for future Codex sessions, external reviewers, and handoff to engineers.
 
-## 1. System Overview
+## 1. Project Purpose
+
+Robotaxi is built to solve a concrete driver-side problem: LINE dispatch groups move faster than a driver can safely read, compare, estimate, and reply while working. The project turns noisy group notifications into a usable decision surface, helps drivers notice valuable or reachable orders, and removes orders that are already expired, assigned, or unavailable.
+
+The system has three goals:
+
+| Goal | Product meaning |
+| --- | --- |
+| Faster order decisions | Convert scattered LINE order text into a compact grid with filters such as all orders, homecoming, nearby, and high-value orders. |
+| Safer automation boundary | Automate only the repetitive claim/mention path that has enough evidence, and hold risky cases for manual handling. |
+| Long-term data asset | Accumulate clean order, location, route, and correction data for dispatch matching, hotspot analysis, trajectory repair, and future model training. |
+
+The first release is not trying to replace dispatch groups. It acts as a driver assistant between LINE and the driver: observe, classify, prioritize, assist the reply, and learn from failures.
+
+## 2. System Overview
 
 ```mermaid
 flowchart LR
-    LINE["LINE groups<br/>orders, bids, dispatch mentions"] --> Android["Android Driver App<br/>Notification, Accessibility, Location, UI"]
-    Driver["Driver"] --> Android
+    Driver["Driver"] --> App["Driver Assistant App<br/>order grid, filters, guided claim flow"]
+    Line["LINE dispatch groups<br/>orders, bids, dispatch notices"] --> App
 
-    Android -->|"auth, orders, logs, evidence, location"| Backend["Reciever.py<br/>Flask API / auth / runtime bridge"]
-    Backend --> DB["robotaxi_monitor.db<br/>SQLite operational DB"]
-    Backend --> Maps["Google Maps API<br/>geocode / ETA / distance"]
-    Backend --> Telegram["Telegram Bot<br/>onboarding / reports / owner forward"]
-    Backend --> Runtime["backend_runtime_context<br/>runtime order state engine"]
+    App -->|"observed orders, claim attempts, location, diagnostics"| Backend["Backend service<br/>auth, ingestion, runtime bridge"]
+    Backend --> DB["Operational database<br/>orders, logs, location, runtime state"]
+    Backend --> Geo["Map and ETA services<br/>coordinates, distance, travel time"]
+    Backend --> Bot["Telegram operations<br/>onboarding, reports, owner review"]
+    Backend --> Runtime["Runtime context engine<br/>order pool, claim, dispatch correlation"]
 
-    Runtime --> RuntimeTables["runtime_* tables<br/>events / order states / claim evidence / audits / trip sessions"]
-    DB --> ReadMap["Reciever_Read.py<br/>track map / OD / repaired routes"]
-    DB --> ML["B-machine ML and diagnostics<br/>replay / correction / report reconstruction"]
-    RuntimeTables --> Backend
-    Backend -->|"runtime/order_states"| Android
+    Runtime --> State["Actionable state<br/>active, expired, assigned, needs review"]
+    DB --> Map["Trajectory and OD viewer<br/>route repair, heat, order links"]
+    DB --> Learning["Replay and learning loop<br/>manual reports, corrections, model training"]
+    State --> Backend
 
-    Android --> Grid["Order Grid<br/>All / Homecoming / Nearby / Fat Orders"]
+    Backend --> App
 ```
 
-## 2. Runtime Data Flow
+## 3. Runtime Data Flow
 
 ```mermaid
 sequenceDiagram
     participant Line as LINE
     participant App as Android App
-    participant API as Reciever.py
+    participant Backend as Backend Service
     participant DB as SQLite
     participant RTC as RuntimeContextService
     participant UI as Order Grid
 
     Line->>App: notification / foreground visible message
     App->>App: parse candidate, noise filter, whitelist, risk flags
-    App->>API: /submit_order, /log, /update_location
-    API->>DB: system_logs, captured_orders, location_logs
-    API->>RTC: forward structured evidence
+    App->>Backend: upload scoped observations and diagnostics
+    Backend->>DB: persist orders, evidence, locations
+    Backend->>RTC: forward structured evidence
     RTC->>RTC: event_parser + event_store + state_machine
     RTC->>DB: runtime_events, runtime_order_states, runtime_claim_evidence, runtime_audit_entries
-    App->>API: /runtime/order_states
-    API->>UI: scoped active / expired / assigned order states
+    App->>Backend: refresh scoped runtime state
+    Backend->>UI: active / expired / assigned order state updates
 ```
 
-## 3. Android App Architecture
+## 4. Android App Architecture
 
 ```mermaid
 flowchart TB
     subgraph Android["Android App"]
         Main["MainActivity.kt<br/>UI, mode switching, settings"]
-        Repo["OrderRepository.kt<br/>state store, API client, auth cache"]
+        Repo["OrderRepository.kt<br/>state store, backend client, auth cache"]
         Notif["OrderNotificationService.kt<br/>LINE notification ingestion"]
         Access["OrderAccessibilityService.kt<br/>LINE mention and send automation"]
         Track["TrackingService.kt<br/>GPS, sensor, movement upload"]
@@ -84,23 +97,23 @@ Key Android responsibilities:
 | Location | `TrackingService.kt` | Upload location and motion data for route repair, OD, and future behavior analysis. |
 | Runtime UI consumption | `OrderRepository.kt` | Poll backend runtime order states and remove assigned/expired/unavailable orders from grid. |
 
-## 4. Backend API Architecture
+## 5. Backend Service Architecture
 
 ```mermaid
 flowchart TB
-    Rec["Reciever.py"]
+    Rec["Reciever.py<br/>backend service"]
 
     subgraph Auth["Auth and device binding"]
         Token["client_tokens"]
         Device["client_devices"]
-        Config["/client_config"]
+        Config["runtime permission refresh"]
     end
 
     subgraph Intake["Data intake"]
-        Log["/log<br/>system evidence"]
-        Order["/submit_order<br/>captured order"]
-        Failed["/submit_failed_order<br/>manual repair"]
-        Loc["/update_location<br/>GPS / sensor"]
+        Log["system evidence"]
+        Order["captured order"]
+        Failed["manual repair"]
+        Loc["GPS / sensor"]
     end
 
     subgraph Runtime["Runtime classification"]
@@ -111,10 +124,10 @@ flowchart TB
         Audits["runtime_audit_entries"]
     end
 
-    subgraph Support["Support APIs"]
-        Geo["/api/geocode<br/>/api/cache_geocode"]
-        Logs["/get_logs<br/>/get_batch_data"]
-        Rstates["/runtime/order_states<br/>/runtime/active_orders"]
+    subgraph Support["Support services"]
+        Geo["geocode and cache"]
+        Logs["operational inspection"]
+        Rstates["runtime state views"]
     end
 
     Rec --> Auth
@@ -128,18 +141,18 @@ flowchart TB
     Rsvc --> Audits
 ```
 
-Current API boundary:
+Current service boundary:
 
-| Endpoint group | Purpose | Access boundary |
+| Service group | Purpose | Access boundary |
 | --- | --- | --- |
-| `/client_config`, `/register_device` | Token/device binding and runtime permission refresh. | Client binding required. |
-| `/submit_order`, `/submit_failed_order`, `/log`, `/update_location` | App data upload. | Token/device scoped. |
-| `/runtime/order_states` | Driver-facing runtime order state list. | Client scoped by auth code. |
-| `/runtime/active_orders` | Admin/developer active order inspection. | Developer/admin only. |
-| `/get_logs`, `/get_batch_data`, `/get_demand_data` | Operational inspection and B-machine analysis. | Developer or B-machine. |
-| `/api/geocode`, `/api/cache_geocode` | Geocode and address cache. | Client binding for geocode, controlled write for cache. |
+| Client configuration | Token/device binding and runtime permission refresh. | Client binding required. |
+| App upload | Orders, manual reports, diagnostics, and location samples. | Token/device scoped. |
+| Driver runtime state | Driver-facing active/expired/assigned order state list. | Client scoped by auth code. |
+| Admin runtime inspection | Operational active-order and audit inspection. | Developer/admin only. |
+| B-machine analysis | Replay, diagnostics, and demand analysis. | Developer or B-machine only. |
+| Geocode/cache | Address resolution and reusable coordinate cache. | Authenticated and rate-controlled. |
 
-## 5. Runtime Context Engine
+## 6. Runtime Context Engine
 
 ```mermaid
 flowchart LR
@@ -174,7 +187,7 @@ Runtime correlates order, claim, and dispatch evidence.
 ML can suggest labels or reconstruction hints, but does not directly assign orders.
 ```
 
-## 6. ML, Replay, And Diagnostics
+## 7. ML, Replay, And Diagnostics
 
 ```mermaid
 flowchart TB
@@ -198,11 +211,13 @@ ML scope:
 | Human correction loop | Cases both rule and model cannot verify are sent to manual review. |
 | Deployment boundary | Keep learning and correction on B-machine until stable, then port deterministic rules or model artifact carefully. |
 
-## 7. Map And Trajectory Architecture
+See also: `docs/AI_LEARNING_LOOP_MODEL_EVALUATION.md`.
+
+## 8. Map And Trajectory Architecture
 
 ```mermaid
 flowchart LR
-    AppLoc["Android TrackingService<br/>GPS / speed / heading / sensor"] --> BackendLoc["Reciever.py /update_location"]
+    AppLoc["Android TrackingService<br/>GPS / speed / heading / sensor"] --> BackendLoc["Backend location intake"]
     BackendLoc --> LocDB["location_logs"]
     Orders["captured_orders<br/>pickup/dropoff coordinates"] --> Read["Reciever_Read.py"]
     LocDB --> Repair["rebuild_clean_location_tracks.py<br/>trajectory repair / smoothing"]
@@ -220,26 +235,26 @@ Trajectory display rules:
 | OD order links | Pickup/dropoff relationship; selected order should use stronger visual emphasis. |
 | Heat layer | Density overview, not a precise route. |
 
-## 8. Deployment Topology
+## 9. Deployment Topology
 
 ```mermaid
 flowchart TB
     subgraph B["B-machine development"]
         BRepo["MyApplication repo<br/>source, tests, ML, debug APK"]
         BBackend["Reciever.py dev backend"]
-        BTunnel["Cloudflare Tunnel<br/>dev-api.rtx-helper.uk"]
+        BTunnel["Private dev gateway"]
     end
 
     subgraph A["A-machine production"]
         AFolder["C:\\Users\\asus\\Desktop\\robotaxi<br/>production backend folder"]
         ABackend["Reciever.py production backend"]
         Watch["watch_dog.py<br/>start_robotaxi_watchdog.cmd<br/>keep_awake / cloudflared guard"]
-        ATunnel["Cloudflare Tunnel<br/>api.rtx-helper.uk"]
+        ATunnel["Production HTTPS gateway"]
     end
 
     subgraph AndroidBuilds["Android builds"]
-        Debug["Debug APK<br/>test package / B-machine endpoint"]
-        Release["Release R8 APK/AAB<br/>driver package / A-machine endpoint"]
+        Debug["Debug APK<br/>test package / dev backend"]
+        Release["Release R8 APK/AAB<br/>driver package / production backend"]
     end
 
     BRepo --> Debug
@@ -257,16 +272,16 @@ Deployment rules:
 | --- | --- |
 | B-machine | Development, TEST999 experiments, replay, ML learning, unstable runtime changes. |
 | A-machine | Driver-facing production, stable backend, watchdog-managed Reciever/cloudflared. |
-| Debug APK | Goes to `APP/Debug` or test folder, can use dev endpoint. |
-| Release/R8 APK/AAB | Goes to Release/R8 folder, uses production endpoint. |
+| Debug APK | Goes to `APP/Debug` or test folder, can use the dev backend. |
+| Release/R8 APK/AAB | Goes to Release/R8 folder, uses the production backend. |
 | A-machine overwrite | Copy only required source/runtime files, not B-machine training data or debug artifacts. |
 
-## 9. Main File Map
+## 10. Main File Map
 
 | Path | Layer | Responsibility |
 | --- | --- | --- |
 | `app/src/main/java/com/example/myapplication/` | Android | Driver app, notification, automation, UI, tracking. |
-| `Reciever.py` | Backend | Main Flask API, auth, DB writes, runtime bridge, geocode/cache. |
+| `Reciever.py` | Backend | Main backend service, auth, DB writes, runtime bridge, geocode/cache. |
 | `backend_runtime_context/` | Runtime | Order pool, claim/dispatch correlation, state machine, audit trail. |
 | `Reciever_Read.py` | Map viewer | Local web viewer for trajectory, OD, repaired route, heat layers. |
 | `telegram_onboarding_bot.py` | Onboarding | Token management, onboarding/report forwarding. |
@@ -275,7 +290,7 @@ Deployment rules:
 | `diagnose_*.py`, `inspect_*.py`, `replay_*.py` | Diagnostics | Replay production logs, inspect dispatch failures, validate runtime fixes. |
 | `docs/` | Documentation | Project commands, architecture, PM notes. |
 
-## 10. Git Boundary
+## 11. Git Boundary
 
 Keep source and maintainable docs in Git. Keep runtime/private/generated artifacts out of Git.
 
@@ -305,7 +320,7 @@ keystore files
 raw report exports
 ```
 
-## 11. Current Engineering Boundary
+## 12. Current Engineering Boundary
 
 ```text
 Stable production path:
@@ -322,4 +337,3 @@ The highest-risk areas remain:
 3. Foreground evidence and truncated notification reconstruction.
 4. Location trajectory cleaning and route repair.
 5. Production backend stability while users are active.
-

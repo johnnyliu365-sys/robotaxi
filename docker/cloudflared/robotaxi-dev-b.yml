@@ -1,0 +1,7 @@
+tunnel: robotaxi-dev-b
+credentials-file: /etc/cloudflared/aa63ecdc-f5ac-4778-ae02-130a9ed3f9ff.json
+
+ingress:
+  - hostname: dev-api.rtx-helper.uk
+    service: http://robotaxi-api:5000
+  - service: http_status:404

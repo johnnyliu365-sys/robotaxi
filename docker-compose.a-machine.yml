@@ -1,0 +1,61 @@
+name: robotaxi-a-machine
+
+services:
+  robotaxi-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rtx-helper/robotaxi-backend:local
+    container_name: robotaxi-api-a
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.onboarding.local
+        required: false
+    environment:
+      DB_NAME: /data/robotaxi_monitor.db
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./docker-data:/data
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/healthz"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+
+  robotaxi-map:
+    image: rtx-helper/robotaxi-backend:local
+    container_name: robotaxi-map-a
+    restart: unless-stopped
+    depends_on:
+      robotaxi-api:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.onboarding.local
+        required: false
+    environment:
+      DB_NAME: /data/robotaxi_monitor.db
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./docker-data:/data:ro
+    ports:
+      - "127.0.0.1:5001:5001"
+    command: ["python", "Reciever_Read.py"]
+
+  cloudflared-robotaxi-api-a:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared-robotaxi-api-a
+    restart: unless-stopped
+    depends_on:
+      robotaxi-api:
+        condition: service_started
+    command: tunnel --config /etc/cloudflared-config/robotaxi-api-a.yml run robotaxi-api-a
+    volumes:
+      - C:/Users/asus/.cloudflared:/etc/cloudflared:ro
+      - ./docker/cloudflared:/etc/cloudflared-config:ro

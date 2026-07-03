@@ -7,6 +7,8 @@ import requests
 import json
 import logging
 import re
+import hashlib
+import hmac
 from datetime import datetime
 from contextlib import contextmanager
 from math import radians, cos, sin, asin, sqrt
@@ -16,6 +18,18 @@ try:
 except Exception as e:
     RuntimeContextService = None
     RUNTIME_CONTEXT_IMPORT_ERROR = e
+
+try:
+    from backend_order_decision import resolve_notification as resolve_backend_notification
+except Exception as e:
+    resolve_backend_notification = None
+    BACKEND_ORDER_DECISION_IMPORT_ERROR = e
+
+try:
+    from model_first_order_decision import resolve_notification_model_first
+except Exception as e:
+    resolve_notification_model_first = None
+    MODEL_FIRST_ORDER_DECISION_IMPORT_ERROR = e
 
 # 安全載入環境變數
 try:
@@ -31,7 +45,7 @@ app = Flask(__name__)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_NAME = os.getenv("DB_NAME", os.path.join(BASE_DIR, "robotaxi_monitor.db"))
 OSM_DB_NAME = os.path.join(BASE_DIR, "local_osm_assets.db")
-B_ACCESS_TOKEN = os.getenv("B_ACCESS_TOKEN", "ROBOTAXI_V1_SECURE_TOKEN_2024")
+B_ACCESS_TOKEN = os.getenv("B_ACCESS_TOKEN", "").strip()
 def normalize_env_api_key(value):
     value = (value or "").strip()
     if not value or value.upper().startswith("YOUR_"):
@@ -78,6 +92,32 @@ def server_geocode_api_key():
 ENFORCE_CLIENT_UID_BINDING = os.getenv("ENFORCE_CLIENT_UID_BINDING", "1").lower() not in ("0", "false", "no")
 AUTH_CODE_PATTERN = re.compile(r"^[A-Z0-9]{4,32}$")
 DEVICE_UID_PATTERN = re.compile(r"^[A-Za-z0-9]{4,128}$")
+APP_INTEGRITY_ENFORCE = os.getenv("ROBOTAXI_APP_INTEGRITY_ENFORCE", "0").lower() in ("1", "true", "yes")
+REQUEST_SIGNATURE_ENFORCE = os.getenv("ROBOTAXI_REQUEST_SIGNATURE_ENFORCE", "0").lower() in ("1", "true", "yes")
+try:
+    REQUEST_SIGNATURE_MAX_SKEW_MS = int(os.getenv("ROBOTAXI_REQUEST_SIGNATURE_MAX_SKEW_MS", "300000") or "300000")
+except ValueError:
+    REQUEST_SIGNATURE_MAX_SKEW_MS = 300000
+REQUEST_SIGNATURE_NONCES = {}
+REQUEST_SIGNATURE_NONCES_LOCK = threading.Lock()
+
+def normalize_sha256(value):
+    return (value or "").strip().replace(":", "").replace(" ", "").upper()
+
+ALLOWED_APP_PACKAGES = {
+    item.strip()
+    for item in os.getenv("ROBOTAXI_ALLOWED_APP_PACKAGES", "com.example.myapplication").split(",")
+    if item.strip()
+}
+ALLOWED_APP_CERT_SHA256 = {
+    normalize_sha256(item)
+    for item in os.getenv("ROBOTAXI_ALLOWED_APP_CERT_SHA256", "").split(",")
+    if normalize_sha256(item)
+}
+try:
+    MIN_RELEASE_APP_VERSION_CODE = int(os.getenv("ROBOTAXI_MIN_RELEASE_APP_VERSION_CODE", "0") or "0")
+except ValueError:
+    MIN_RELEASE_APP_VERSION_CODE = 0
 DEFAULT_CLIENT_TOKENS = [
     ("TEST999", "developer", "Owner developer", 1, 1, None, "Owner/developer test token"),
     ("TEST001", "driver", "Pilot driver 001", 1, 0, None, "Pilot driver token"),
@@ -224,6 +264,137 @@ def record_runtime_context_log(client, tag, message):
     except Exception as e:
         logging.warning(f"runtime context log ignored: {e}")
 
+WIRE_LOG_TAGS = {
+    "L01": "SHADOW_EVIDENCE",
+    "L02": "CONSOLIDATED_DUPLICATE",
+    "L03": "DUPLICATE_CLASSIFICATION",
+    "L04": "COMPETITION_AUDIT",
+    "L05": "CLAIM_REPLY_EVIDENCE",
+    "L06": "DISPATCH_MENTION_EVIDENCE",
+    "L07": "FOREGROUND_MESSAGE_EVIDENCE",
+    "L08": "ATTEMPT_RECORD",
+    "L09": "NOTIF_DROPPED",
+    "L10": "AUTO_REPORT",
+    "L11": "MANUAL_REPORT",
+    "L12": "FAILED_ORDER",
+    "L13": "FILTERED_NOISE",
+    "L14": "ETA_FAIL",
+    "L15": "ETA_DECISION",
+    "L16": "ETA_OK",
+    "L17": "ETA_REPLY_HELD",
+    "L18": "ETA_REPLY_PREPARED",
+    "L19": "ETA_REPLY_SENT",
+    "L20": "AUTOMATION_TIMING",
+    "L21": "INGEST_UPDATE_TIMING",
+    "L22": "INPUT_STATE_DIAGNOSTIC",
+    "L23": "LINE_EVENT_DIAGNOSTIC",
+    "L24": "LINE_JUMP_DIAGNOSTIC",
+    "L25": "LINE_JUMP_FALLBACK_LAUNCH",
+    "L26": "LINE_JUMP_REQUESTED",
+    "L27": "MENTION_FAIL_DIAGNOSTIC",
+    "L28": "MENTION_TRACE",
+    "L29": "NEARBY_FILTER_ETA",
+    "L30": "NOTIF_SUPPRESSED",
+    "L31": "PILOT_CONSENT",
+    "L32": "REMOTE_GEOCODE_CACHE_SEEDED",
+    "L33": "TRACKING_LOG",
+    "L34": "REMOTE_PICKUP_RESOLVED",
+    "L35": "LOCAL_PICKUP_RESOLVED",
+    "L36": "REMOTE_DROPOFF_RESOLVED",
+    "L37": "LOCAL_DROPOFF_RESOLVED",
+}
+
+WIRE_CLASSIFICATIONS = {
+    "C01": "NOTIFICATION_UPDATE",
+    "C02": "FOREGROUND_ORDER",
+    "C03": "FOREGROUND_CLAIM_REPLY",
+    "C04": "FOREGROUND_DISPATCH_MENTION",
+    "C05": "SUSPECTED_DRIVER_CLAIM",
+    "C06": "DISPATCHER_AT_TEXT",
+    "C07": "SUSPECTED_CLAIM_REPLY",
+    "C08": "PARTIAL_DUPLICATE",
+    "C09": "EXACT_DUPLICATE",
+}
+
+WIRE_DUPLICATES = {
+    "D01": "UNIQUE",
+}
+
+WIRE_ERRORS = {
+    "E01": "google_maps_api_key_empty",
+}
+
+WIRE_STAGES = {
+    "S01": "line_event_accepted",
+    "S02": "line_input_found",
+    "S03": "line_input_timeout",
+    "S04": "line_bottom_force_failed",
+    "S05": "line_bottom_forced",
+    "S06": "automation_blocked",
+    "S07": "automation_started",
+    "S08": "mention_trigger_inserted",
+    "S09": "mention_menu_seen",
+    "S10": "mention_candidate_found",
+    "S11": "mention_candidate_clicked",
+    "S12": "mention_completed",
+    "S13": "mention_skipped_mw",
+    "S14": "mention_retry_started",
+    "S15": "mention_retry_failed_hold",
+    "S16": "road_pasted",
+    "S17": "eta_wait_started",
+    "S18": "eta_pasted",
+    "S19": "send_clicked",
+}
+
+WIRE_REASONS = {
+    "R01": "prefill_hold",
+    "R02": "manual_payload_hold",
+    "R03": "active_hold_for_review",
+    "R04": "wrong_package_on_execute",
+    "R05": "automation_disabled",
+    "R06": "mention_auto_failed",
+    "R07": "mention_duplicate_at",
+    "R08": "debug_mode",
+}
+
+def decode_wire_log_tag(tag):
+    text = str(tag or "").strip()
+    return WIRE_LOG_TAGS.get(text.upper(), text)
+
+def decode_wire_log_message(message):
+    text = str(message or "")
+    for code, value in WIRE_CLASSIFICATIONS.items():
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_])c={re.escape(code)}(?=;|\s|$)",
+            f"classification={value}",
+            text,
+        )
+    for code, value in WIRE_DUPLICATES.items():
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_])d={re.escape(code)}(?=;|\s|$)",
+            f"duplicate_classification={value}",
+            text,
+        )
+    for code, value in WIRE_ERRORS.items():
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_])e={re.escape(code)}(?=;|\s|$)",
+            value,
+            text,
+        )
+    for code, value in WIRE_STAGES.items():
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_]){re.escape(code)}(?=;|\s|$)",
+            value,
+            text,
+        )
+    for code, value in WIRE_REASONS.items():
+        text = re.sub(
+            rf"(?<![A-Za-z0-9_]){re.escape(code)}(?=;|\s|$|=|_)",
+            value,
+            text,
+        )
+    return text
+
 def get_client_identity(payload=None):
     payload = payload or {}
     auth_code = (payload.get('auth_code') or request.headers.get('X-Auth-Code') or "").strip().upper()
@@ -234,24 +405,30 @@ def get_client_app_metadata(payload=None):
     payload = payload or {}
     app_version = str(payload.get('app_version') or request.headers.get('X-App-Version') or "").strip()[:64]
     app_build_type = str(payload.get('app_build_type') or request.headers.get('X-App-Build-Type') or "").strip()[:32]
+    app_package = str(payload.get('app_package') or request.headers.get('X-App-Package') or "").strip()[:128]
+    app_cert_sha256 = normalize_sha256(payload.get('app_cert_sha256') or request.headers.get('X-App-Cert-Sha256') or "")[:128]
+    app_integrity_status = str(payload.get('app_integrity_status') or request.headers.get('X-App-Integrity-Status') or "").strip()[:64]
     raw_version_code = payload.get('app_version_code') or request.headers.get('X-App-Version-Code')
     try:
         app_version_code = int(raw_version_code) if raw_version_code not in (None, "") else None
     except (TypeError, ValueError):
         app_version_code = None
-    return app_version, app_version_code, app_build_type
+    return app_version, app_version_code, app_build_type, app_package, app_cert_sha256, app_integrity_status
 
 def update_client_app_metadata(auth_code, payload=None):
-    app_version, app_version_code, app_build_type = get_client_app_metadata(payload)
-    if not any((app_version, app_version_code is not None, app_build_type)):
+    app_version, app_version_code, app_build_type, app_package, app_cert_sha256, app_integrity_status = get_client_app_metadata(payload)
+    if not any((app_version, app_version_code is not None, app_build_type, app_package, app_cert_sha256, app_integrity_status)):
         return
     with get_db() as conn:
         conn.execute("""UPDATE client_devices
                      SET app_version = COALESCE(NULLIF(?, ''), app_version),
                          app_version_code = COALESCE(?, app_version_code),
-                         app_build_type = COALESCE(NULLIF(?, ''), app_build_type)
+                         app_build_type = COALESCE(NULLIF(?, ''), app_build_type),
+                         app_package = COALESCE(NULLIF(?, ''), app_package),
+                         app_cert_sha256 = COALESCE(NULLIF(?, ''), app_cert_sha256),
+                         app_integrity_status = COALESCE(NULLIF(?, ''), app_integrity_status)
                      WHERE auth_code = ?""",
-                     (app_version, app_version_code, app_build_type, auth_code))
+                     (app_version, app_version_code, app_build_type, app_package, app_cert_sha256, app_integrity_status, auth_code))
         conn.commit()
 
 def validate_client_identity_format(auth_code, device_uid=None):
@@ -272,6 +449,102 @@ def validate_client_token(conn, auth_code, now):
     if int(token["can_upload"]) != 1:
         return None, (jsonify({"status": "error", "message": "token cannot upload"}), 403)
     return token, None
+
+def validate_client_app_integrity(payload=None):
+    app_version, app_version_code, app_build_type, app_package, app_cert_sha256, app_integrity_status = get_client_app_metadata(payload)
+    reasons = []
+
+    if app_package and ALLOWED_APP_PACKAGES and app_package not in ALLOWED_APP_PACKAGES:
+        reasons.append("package_not_allowed")
+    if app_build_type.lower() == "release":
+        if ALLOWED_APP_CERT_SHA256 and app_cert_sha256 not in ALLOWED_APP_CERT_SHA256:
+            reasons.append("release_cert_not_allowed")
+        if MIN_RELEASE_APP_VERSION_CODE and (app_version_code is None or app_version_code < MIN_RELEASE_APP_VERSION_CODE):
+            reasons.append("release_version_too_old")
+        if app_integrity_status and app_integrity_status not in ("OK", "CERT_EXPECTATION_MISSING"):
+            reasons.append("client_integrity_status_" + app_integrity_status.lower())
+
+    if APP_INTEGRITY_ENFORCE and reasons:
+        return {
+            "status": "error",
+            "message": "app integrity rejected",
+            "reasons": reasons,
+        }
+    return {
+        "status": "ok",
+        "reasons": reasons,
+        "app_version": app_version,
+        "app_version_code": app_version_code,
+        "app_build_type": app_build_type,
+        "app_package": app_package,
+        "app_cert_sha256": app_cert_sha256,
+        "app_integrity_status": app_integrity_status,
+    }
+
+def request_path_and_query():
+    value = request.full_path or request.path or "/"
+    if value.endswith("?"):
+        value = value[:-1]
+    return value or "/"
+
+def validate_request_signature(client):
+    signature = (request.headers.get("X-Req-Signature") or "").strip().upper()
+    timestamp_ms = (request.headers.get("X-Req-Ts") or "").strip()
+    nonce = (request.headers.get("X-Req-Nonce") or "").strip()
+    body_hash = (request.headers.get("X-Req-Body-Sha256") or "").strip().upper()
+
+    if not any((signature, timestamp_ms, nonce, body_hash)):
+        if REQUEST_SIGNATURE_ENFORCE:
+            return jsonify({"status": "error", "message": "request signature required"}), 401
+        return None
+    if not all((signature, timestamp_ms, nonce, body_hash)):
+        return jsonify({"status": "error", "message": "request signature incomplete"}), 401
+    if not re.fullmatch(r"[A-F0-9]{64}", signature):
+        return jsonify({"status": "error", "message": "request signature invalid"}), 401
+    if not re.fullmatch(r"[A-F0-9]{64}", body_hash):
+        return jsonify({"status": "error", "message": "request body hash invalid"}), 401
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", nonce):
+        return jsonify({"status": "error", "message": "request nonce invalid"}), 401
+    try:
+        ts = int(timestamp_ms)
+    except ValueError:
+        return jsonify({"status": "error", "message": "request timestamp invalid"}), 401
+
+    now_ms = int(time.time() * 1000)
+    if abs(now_ms - ts) > REQUEST_SIGNATURE_MAX_SKEW_MS:
+        return jsonify({"status": "error", "message": "request timestamp expired"}), 401
+
+    raw_body = request.get_data(cache=True) or b""
+    expected_body_hash = hashlib.sha256(raw_body).hexdigest().upper()
+    if not hmac.compare_digest(expected_body_hash, body_hash):
+        return jsonify({"status": "error", "message": "request body hash mismatch"}), 401
+
+    auth_code = str(client.get("auth_code") or "").strip().upper()
+    device_uid = str(client.get("device_uid") or "").strip()
+    app_cert_sha256 = normalize_sha256((client.get("app_integrity") or {}).get("app_cert_sha256") or "")
+    key = f"{auth_code}:{device_uid}:{app_cert_sha256}".encode("utf-8")
+    canonical = "\n".join([
+        request.method.upper(),
+        request_path_and_query(),
+        timestamp_ms,
+        nonce,
+        body_hash,
+        app_cert_sha256,
+    ]).encode("utf-8")
+    expected_signature = hmac.new(key, canonical, hashlib.sha256).hexdigest().upper()
+    if not hmac.compare_digest(expected_signature, signature):
+        return jsonify({"status": "error", "message": "request signature mismatch"}), 401
+
+    nonce_key = f"{auth_code}:{nonce}"
+    cutoff = now_ms - REQUEST_SIGNATURE_MAX_SKEW_MS
+    with REQUEST_SIGNATURE_NONCES_LOCK:
+        expired = [item for item, seen_ts in REQUEST_SIGNATURE_NONCES.items() if seen_ts < cutoff]
+        for item in expired[:1000]:
+            REQUEST_SIGNATURE_NONCES.pop(item, None)
+        if nonce_key in REQUEST_SIGNATURE_NONCES:
+            return jsonify({"status": "error", "message": "request nonce replayed"}), 401
+        REQUEST_SIGNATURE_NONCES[nonce_key] = ts
+    return None
 
 def row_get(row, key, default=None):
     if row is None:
@@ -547,6 +820,10 @@ def require_client_binding(payload=None):
         token, token_error = validate_client_token(conn, auth_code, now)
         if token_error:
             return None, token_error
+        app_integrity = validate_client_app_integrity(payload)
+        if app_integrity.get("status") == "error":
+            logging.warning(f"APP integrity rejected: token={auth_code} reasons={app_integrity.get('reasons')}")
+            return None, (jsonify(app_integrity), 403)
 
         client = {
             "auth_code": auth_code,
@@ -560,8 +837,13 @@ def require_client_binding(payload=None):
             "premium_enabled": (
                 int(row_get(token, "premium_enabled", 0) or 0) == 1
                 or str(token["role"] or "").lower() in ("developer", "admin")
-            )
+            ),
+            "app_integrity": app_integrity,
         }
+
+        signature_error = validate_request_signature(client)
+        if signature_error:
+            return None, signature_error
 
         if not device_uid:
             if ENFORCE_CLIENT_UID_BINDING:
@@ -994,6 +1276,15 @@ def after_request(response):
     response.headers.add('Access-Control-Allow-Methods', 'GET,PUT,POST,DELETE,OPTIONS')
     return response
 
+@app.route('/healthz', methods=['GET'])
+def healthz():
+    return jsonify({
+        "status": "ok",
+        "service": "robotaxi-api",
+        "runtime_context_available": RuntimeContextService is not None,
+    })
+
+@app.route('/a/f', methods=['GET'])
 @app.route('/get_filters', methods=['GET'])
 def get_filters():
     client, error = require_client_binding()
@@ -1201,7 +1492,9 @@ def register_device():
         "observe_only": client["observe_only"],
         "premium_enabled": bool(client.get("premium_enabled", False)),
         "maps_api_key": maps_api_key,
-        "maps_api_key_source": maps_api_key_source
+        "maps_api_key_source": maps_api_key_source,
+        "security_policy_version": 1,
+        "app_integrity_enforced": APP_INTEGRITY_ENFORCE
     }), 200
 
 @app.route('/client_config', methods=['GET', 'POST'])
@@ -1222,7 +1515,9 @@ def client_config():
         "observe_only": client["observe_only"],
         "premium_enabled": bool(client.get("premium_enabled", False)),
         "maps_api_key": maps_api_key,
-        "maps_api_key_source": maps_api_key_source
+        "maps_api_key_source": maps_api_key_source,
+        "security_policy_version": 1,
+        "app_integrity_enforced": APP_INTEGRITY_ENFORCE
     }), 200
 
 @app.route('/log', methods=['POST'])
@@ -1231,9 +1526,9 @@ def handle_log():
     client, error = require_client_binding(d)
     if error:
         return error
-    logging.info(f"收到日誌: {client['auth_code']} | {client['device_uid']} | {d.get('tag')} | {d.get('message')}")
-    tag = d.get('tag')
-    message = d.get('message')
+    tag = decode_wire_log_tag(d.get('tag'))
+    message = decode_wire_log_message(d.get('message'))
+    logging.info(f"log: {client['auth_code']} | {client['device_uid']} | {tag} | {message}")
     with get_db() as conn:
         conn.execute("INSERT INTO system_logs (auth_code, device_uid, tag, message) VALUES (?, ?, ?, ?)",
                      (client['auth_code'], client['device_uid'], tag, message))
@@ -1241,6 +1536,55 @@ def handle_log():
     record_runtime_context_log(client, tag, message)
     maybe_notify_owner_for_log(client, tag, message)
     return jsonify({"status": "success"}), 200
+
+@app.route('/notification/resolve', methods=['POST'])
+def notification_resolve():
+    d = request.get_json(silent=True) or {}
+    client, error = require_client_binding(d)
+    if error:
+        return error
+    if resolve_backend_notification is None:
+        logging.error(f"backend order decision unavailable: {BACKEND_ORDER_DECISION_IMPORT_ERROR}")
+        return jsonify({
+            "status": "error",
+            "message": "backend_order_decision_unavailable"
+        }), 503
+    raw_text = str(d.get("raw_text") or d.get("text") or "")
+    group_name = str(d.get("group_name") or d.get("group") or "")
+    dispatcher = str(d.get("dispatcher") or d.get("sender") or "")
+    app_build_type = str(d.get("app_build_type") or request.headers.get("X-App-Build-Type") or "").strip().lower()
+    if not raw_text.strip():
+        return jsonify({
+            "status": "error",
+            "message": "missing raw_text"
+        }), 400
+    try:
+        use_model_first = app_build_type == "debug" and resolve_notification_model_first is not None
+        if use_model_first:
+            result = resolve_notification_model_first(
+                raw_text=raw_text,
+                group_name=group_name,
+                dispatcher=dispatcher,
+            )
+        else:
+            result = resolve_backend_notification(
+                raw_text=raw_text,
+                group_name=group_name,
+                dispatcher=dispatcher,
+            )
+        if app_build_type == "debug" and resolve_notification_model_first is None:
+            logging.error(f"model-first order decision unavailable: {MODEL_FIRST_ORDER_DECISION_IMPORT_ERROR}")
+        result["auth_code"] = client["auth_code"]
+        result["app_build_type"] = app_build_type
+        result["model_first_enabled"] = bool(use_model_first)
+        return jsonify(result), 200
+    except Exception as e:
+        logging.exception("notification resolve failed")
+        return jsonify({
+            "status": "error",
+            "message": "notification_resolve_failed",
+            "detail": str(e)[:200],
+        }), 500
 
 @app.route('/get_logs', methods=['GET'])
 def get_logs():
@@ -1346,18 +1690,37 @@ def submit_order():
     p_lat, p_lng = clean_client_coord(data.get('lat'), data.get('lng'))
     logging.info(f"收到訂單: {data.get('road_name')} (ID: {data.get('id')}) | GPS: {p_lat},{p_lng}")
     try:
-        with get_db() as conn:
-            # [修正] 允許插入來自APP的原始座標，解決地理編碼中心點偏移問題
-            conn.execute("""INSERT OR IGNORE INTO captured_orders
-                         (id, auth_code, device_uid, road_name, dest_name, lat, lng, timestamp, status)
-                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')""",
-                         (data['id'], client['auth_code'], client['device_uid'], data.get('road_name', ''), data.get('dest_name', ''),
-                          p_lat, p_lng, client_ts))
-            conn.commit()
         response_lat, response_lng = p_lat, p_lng
         if not is_valid_taiwan_coord(response_lat, response_lng):
             response_lat, response_lng = resolve_local_location(data.get('road_name', ''))
         dest_lat, dest_lng = resolve_local_location(data.get('dest_name', ''))
+        distance = 0.0
+        status = 'PENDING'
+        if is_valid_taiwan_coord(response_lat, response_lng) and is_valid_taiwan_coord(dest_lat, dest_lng):
+            distance = haversine_km(response_lat, response_lng, dest_lat, dest_lng)
+            status = 'COMPLETED'
+        with get_db() as conn:
+            # Keep repeated reports fresh; the first notification can arrive before both coordinates resolve.
+            conn.execute("""INSERT OR IGNORE INTO captured_orders
+                         (id, auth_code, device_uid, road_name, dest_name, lat, lng, dest_lat, dest_lng, distance, timestamp, status)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (data['id'], client['auth_code'], client['device_uid'], data.get('road_name', ''), data.get('dest_name', ''),
+                          response_lat, response_lng, dest_lat, dest_lng, distance, client_ts, status))
+            conn.execute("""UPDATE captured_orders
+                         SET auth_code = ?,
+                             device_uid = ?,
+                             road_name = ?,
+                             dest_name = ?,
+                             lat = ?,
+                             lng = ?,
+                             dest_lat = ?,
+                             dest_lng = ?,
+                             distance = ?,
+                             status = ?
+                         WHERE id = ?""",
+                         (client['auth_code'], client['device_uid'], data.get('road_name', ''), data.get('dest_name', ''),
+                          response_lat, response_lng, dest_lat, dest_lng, distance, status, data['id']))
+            conn.commit()
         return jsonify({
             "status": "success",
             "lat": response_lat,
@@ -1625,6 +1988,9 @@ def init_db():
             app_version TEXT,
             app_version_code INTEGER,
             app_build_type TEXT,
+            app_package TEXT,
+            app_cert_sha256 TEXT,
+            app_integrity_status TEXT,
             is_active INTEGER DEFAULT 1
         )""")
 
@@ -1657,6 +2023,9 @@ def init_db():
             ("app_version", "TEXT"),
             ("app_version_code", "INTEGER"),
             ("app_build_type", "TEXT"),
+            ("app_package", "TEXT"),
+            ("app_cert_sha256", "TEXT"),
+            ("app_integrity_status", "TEXT"),
             ("is_active", "INTEGER DEFAULT 1")
         ]
         cursor = conn.execute("PRAGMA table_info(client_devices)")

@@ -12,7 +12,7 @@ class OrderAutomationPolicyTest {
             cleanedText = "松山機場\n下車：淡水\n中山北路",
             pickup = "松山機場",
             destination = "淡水",
-            riskFlags = listOf(OrderRiskFlag.INTEGRATED_SPLIT_RISK)
+            riskFlags = listOf(OrderRiskFlag.R8)
         )
 
         assertFalse(OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated = false, isTag = false))
@@ -25,7 +25,7 @@ class OrderAutomationPolicyTest {
             cleanedText = "板橋文化路二段385之7號\n下車：中山區",
             pickup = "板橋文化路二段385之7號",
             destination = "中山區",
-            riskFlags = listOf(OrderRiskFlag.DROPOFF_UNGEOCODED)
+            riskFlags = listOf(OrderRiskFlag.R5)
         )
 
         assertTrue(OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated = false, isTag = false))
@@ -38,7 +38,7 @@ class OrderAutomationPolicyTest {
             cleanedText = "上車：板橋\n下車：台北",
             pickup = "板橋",
             destination = "台北",
-            riskFlags = listOf(OrderRiskFlag.MANUAL_REVIEW_REQUIRED)
+            riskFlags = listOf(OrderRiskFlag.R9)
         )
 
         assertTrue(OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated = false, isTag = false))
@@ -51,7 +51,7 @@ class OrderAutomationPolicyTest {
             cleanedText = "上車：板橋\n下車：台北",
             pickup = "板橋",
             destination = "台北",
-            riskFlags = listOf(OrderRiskFlag.PICKUP_LOW_CONFIDENCE, OrderRiskFlag.MANUAL_REVIEW_REQUIRED)
+            riskFlags = listOf(OrderRiskFlag.R2, OrderRiskFlag.R9)
         )
 
         assertFalse(OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated = false, isTag = false))
@@ -64,11 +64,11 @@ class OrderAutomationPolicyTest {
             cleanedText = "1545\n三芝馬偕護專舊棟",
             pickup = "三芝馬偕護專舊棟",
             destination = "",
-            riskFlags = listOf(OrderRiskFlag.DROPOFF_MISSING)
+            riskFlags = listOf(OrderRiskFlag.R3)
         )
 
         assertTrue(OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated = false, isTag = false))
-        assertFalse(OrderAutomationPolicy.blockingRisks(parsed).contains(OrderRiskFlag.DROPOFF_MISSING))
+        assertFalse(OrderAutomationPolicy.blockingRisks(parsed).contains(OrderRiskFlag.R3))
     }
     @Test
     fun doesNotHoldParsedOrderOnlyBecausePickupCoordinateIsMissing() {

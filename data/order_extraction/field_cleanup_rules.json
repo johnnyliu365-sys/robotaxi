@@ -1,0 +1,100 @@
+{
+  "schema_version": 1,
+  "ruleset_version": "field-cleanup-rules-20260703-1",
+  "connected_to_reciever": true,
+  "rules": [
+    {
+      "id": "remove_tag_placeholders",
+      "stage": "field_value",
+      "pattern": "\\[(?:P|D)_TAG\\]",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除內部標記"
+    },
+    {
+      "id": "remove_sender_prefix",
+      "stage": "field_value",
+      "pattern": "^\\s*(?!(?:上車|下車|下车|目的|目地|時間|日期|備註|人數|Line名字)\\b)[^：:\\n]{1,28}\\s*[：:]\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除 LINE 發送者前綴，避免派單員名字進入地址"
+    },
+    {
+      "id": "remove_intent_prefix",
+      "stage": "field_value",
+      "pattern": "^(?:我要叫車|叫車|這裡上車|這裡下車)\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "自然語言叫車意圖轉為欄位值"
+    },
+    {
+      "id": "remove_leading_time",
+      "stage": "field_value",
+      "pattern": "^(?:[KMDGVＫＭＤＧＶ]\\s*)?(?:[01]\\d|2[0-3])[:：]?[0-5]\\d\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除行首預約時間，避免被當成地址"
+    },
+    {
+      "id": "remove_route_code_prefix",
+      "stage": "field_value",
+      "pattern": "^[KMDGVＫＭＤＧＶ]\\s*(?=[\\u4e00-\\u9fffA-Za-z0-9])",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除群組常用路線代碼，保留真正地址"
+    },
+    {
+      "id": "remove_leading_arrow",
+      "stage": "field_value",
+      "pattern": "^[⬆⬇☝️☝]+\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除上下車箭頭符號"
+    },
+    {
+      "id": "remove_field_label_prefix",
+      "stage": "field_value",
+      "pattern": "^(?:上車|下車|下车|目的地|目的|目地|時間)\\s*[：:●•．.]?\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "移除欄位標籤本身"
+    },
+    {
+      "id": "remove_numbered_list_prefix",
+      "stage": "field_value",
+      "pattern": "^\\s*\\d+\\s*[\\.．、)]\\s*",
+      "replacement": "",
+      "flags": "",
+      "reason": "處理 1.行善路 / 2.高鐵南港站 這類多點下車"
+    },
+    {
+      "id": "remove_trailing_pickup_word",
+      "stage": "field_value",
+      "pattern": "(?:上車|乘車)$",
+      "replacement": "",
+      "flags": "",
+      "reason": "處理 0015蘆洲...上車 這類行尾上車提示"
+    },
+    {
+      "id": "truncate_after_stop_field",
+      "stage": "field_value",
+      "pattern": "(?:人數|備註|日期|Line名字)\\s*[：:].*$",
+      "replacement": "",
+      "flags": "s",
+      "reason": "避免欄位尾端吃到後續 metadata"
+    },
+    {
+      "id": "drop_symbol_only_value",
+      "stage": "field_value",
+      "pattern": "^[^\\u4e00-\\u9fffA-Za-z0-9]+$",
+      "replacement": "",
+      "flags": "",
+      "reason": "避免 @派單員 ⬆️ 這類純符號訊息成單"
+    }
+  ],
+  "line_split_policy": {
+    "split_on": "newline_only",
+    "do_not_split_on_double_space": true,
+    "reason": "避免 上車●  松仁路7號 被拆成標籤和值兩行"
+  }
+}

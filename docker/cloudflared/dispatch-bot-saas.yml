@@ -1,0 +1,7 @@
+tunnel: 3e48249b-4dcd-4c5f-b74f-54ef0abe2e9a
+credentials-file: /etc/cloudflared/3e48249b-4dcd-4c5f-b74f-54ef0abe2e9a.json
+
+ingress:
+  - hostname: dispatch.rtx-helper.uk
+    service: http://dispatch-bot:8080
+  - service: http_status:404

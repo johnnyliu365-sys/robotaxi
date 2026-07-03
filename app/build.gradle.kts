@@ -57,6 +57,43 @@ val robotaxiReleaseSigning = providers.gradleProperty("ROBOTAXI_RELEASE_SIGNING"
     .get()
     .trim()
 
+val robotaxiManifestAppLabel = providers.gradleProperty("ROBOTAXI_APP_LABEL")
+    .orElse(providers.environmentVariable("ROBOTAXI_APP_LABEL"))
+    .orElse("\u53F8\u6A5F\u52A9\u624B")
+    .get()
+    .trim()
+
+val robotaxiManifestNotificationServiceLabel = providers.gradleProperty("ROBOTAXI_NOTIFICATION_SERVICE_LABEL")
+    .orElse(providers.environmentVariable("ROBOTAXI_NOTIFICATION_SERVICE_LABEL"))
+    .orElse("$robotaxiManifestAppLabel \u80CC\u666F\u670D\u52D9")
+    .get()
+    .trim()
+
+val robotaxiManifestAccessibilityServiceLabel = providers.gradleProperty("ROBOTAXI_ACCESSIBILITY_SERVICE_LABEL")
+    .orElse(providers.environmentVariable("ROBOTAXI_ACCESSIBILITY_SERVICE_LABEL"))
+    .orElse("$robotaxiManifestAppLabel \u64CD\u4F5C\u8F14\u52A9")
+    .get()
+    .trim()
+
+val robotaxiStringKey = intArrayOf(0x31, 0x56, 0x2A, 0x6D, 0x13, 0x5C, 0x78, 0x09, 0x41, 0x22, 0x7E)
+
+fun robotaxiXorHex(value: String): String {
+    val bytes = value.encodeToByteArray()
+    return bytes.mapIndexed { index, byte ->
+        ((byte.toInt() xor robotaxiStringKey[index % robotaxiStringKey.size]) and 0xff)
+            .toString(16)
+            .padStart(2, '0')
+    }.joinToString("")
+}
+
+val robotaxiExpectedReleaseCertSha256 = providers.gradleProperty("ROBOTAXI_EXPECTED_RELEASE_CERT_SHA256")
+    .orElse(providers.environmentVariable("ROBOTAXI_EXPECTED_RELEASE_CERT_SHA256"))
+    .orElse("")
+    .get()
+    .trim()
+    .uppercase()
+    .replace(":", "")
+
 android {
     namespace = "com.example.myapplication"
     compileSdk = 35
@@ -69,9 +106,33 @@ android {
         versionName = "1.0.1-alpha03"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        manifestPlaceholders["robotaxiAppLabel"] = robotaxiAppLabel
-        manifestPlaceholders["robotaxiNotificationServiceLabel"] = robotaxiNotificationServiceLabel
-        manifestPlaceholders["robotaxiAccessibilityServiceLabel"] = robotaxiAccessibilityServiceLabel
+        manifestPlaceholders["robotaxiAppLabel"] = robotaxiManifestAppLabel
+        manifestPlaceholders["robotaxiNotificationServiceLabel"] = robotaxiManifestNotificationServiceLabel
+        manifestPlaceholders["robotaxiAccessibilityServiceLabel"] = robotaxiManifestAccessibilityServiceLabel
+    }
+
+    flavorDimensions += "mentionSpeed"
+    productFlavors {
+        create("safe") {
+            dimension = "mentionSpeed"
+            buildConfigField("String", "MENTION_SPEED_PROFILE", "\"safe\"")
+            buildConfigField("int", "MENTION_FALLBACK_SCAN_THRESHOLD", "5")
+            buildConfigField("int", "MENTION_MENU_SCAN_LIMIT", "40")
+            buildConfigField("long", "MENTION_RETRY_DELAY_MS", "80L")
+            buildConfigField("long", "MENTION_SELECTED_SETTLE_MS", "160L")
+            buildConfigField("int", "LINE_INPUT_RETRY_LIMIT", "18")
+            buildConfigField("long", "LINE_INPUT_RETRY_DELAY_MS", "60L")
+        }
+        create("aggressive") {
+            dimension = "mentionSpeed"
+            buildConfigField("String", "MENTION_SPEED_PROFILE", "\"aggressive\"")
+            buildConfigField("int", "MENTION_FALLBACK_SCAN_THRESHOLD", "0")
+            buildConfigField("int", "MENTION_MENU_SCAN_LIMIT", "28")
+            buildConfigField("long", "MENTION_RETRY_DELAY_MS", "45L")
+            buildConfigField("long", "MENTION_SELECTED_SETTLE_MS", "90L")
+            buildConfigField("int", "LINE_INPUT_RETRY_LIMIT", "12")
+            buildConfigField("long", "LINE_INPUT_RETRY_DELAY_MS", "45L")
+        }
     }
 
     signingConfigs {
@@ -96,12 +157,14 @@ android {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            buildConfigField("String", "ROBOTAXI_API_BASE_URL", "\"$robotaxiReleaseApiBaseUrl\"")
+            buildConfigField("String", "ROBOTAXI_API_BASE_URL_X", "\"${robotaxiXorHex(robotaxiReleaseApiBaseUrl)}\"")
+            buildConfigField("String", "ROBOTAXI_EXPECTED_CERT_SHA256_X", "\"${robotaxiXorHex(robotaxiExpectedReleaseCertSha256)}\"")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
             isMinifyEnabled = false
-            buildConfigField("String", "ROBOTAXI_API_BASE_URL", "\"$robotaxiDebugApiBaseUrl\"")
+            buildConfigField("String", "ROBOTAXI_API_BASE_URL_X", "\"${robotaxiXorHex(robotaxiDebugApiBaseUrl)}\"")
+            buildConfigField("String", "ROBOTAXI_EXPECTED_CERT_SHA256_X", "\"\"")
         }
     }
     compileOptions {
@@ -117,6 +180,20 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/version-control-info.textproto",
+                "META-INF/com/android/build/gradle/app-metadata.properties",
+                "/META-INF/version-control-info.textproto",
+                "/META-INF/com/android/build/gradle/app-metadata.properties"
+            )
+        }
     }
 }
 

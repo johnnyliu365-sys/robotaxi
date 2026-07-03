@@ -69,7 +69,7 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.*
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class A0 : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -88,7 +88,7 @@ private fun startTrackingServiceIfAllowed(context: Context) {
     ) == PackageManager.PERMISSION_GRANTED
     if (!hasLocation) return
 
-    val intent = Intent(context, TrackingService::class.java)
+    val intent = Intent(context, A3::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         context.startForegroundService(intent)
     } else {
@@ -230,10 +230,10 @@ fun MonitorBrandStrip(
     premiumEnabled: Boolean
 ) {
     val modeText = when (displayMode) {
-        OrderDisplayMode.ALL -> "全部"
-        OrderDisplayMode.HOMECOMING -> "歸巢"
-        OrderDisplayMode.NEARBY -> "附近"
-        OrderDisplayMode.FAT_ORDER -> "肥單"
+        OrderDisplayMode.A -> "全部"
+        OrderDisplayMode.H -> "歸巢"
+        OrderDisplayMode.N -> "附近"
+        OrderDisplayMode.F -> "肥單"
     }
     Card(
         modifier = Modifier
@@ -495,7 +495,7 @@ fun AuthLayer(onSuccess: () -> Unit) {
             label = { Text("Google Maps API Key") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            supportingText = { Text("TEST999 可填自己的 Key；測試 Token 可留空，由後台提供 ETA Key") },
+            supportingText = { Text("可留空使用後台提供的 ETA Key；如有個人 Key 可自行填入") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
             visualTransformation = PasswordVisualTransformation(),
             trailingIcon = { Icon(Icons.Default.Settings, null) }
@@ -583,8 +583,8 @@ fun PilotConsentLayer(onAccepted: () -> Unit) {
                     java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())
                 OrderRepository.saveSettings(context)
                 OrderRepository.sendLogToServer(
-                    "PILOT_CONSENT",
-                    "accepted_at=${OrderRepository.pilotConsentAcceptedAt}; token=${OrderRepository.authCode}; uid=${OrderRepository.deviceUid}"
+                    WireLog.PILOT_CONSENT,
+                    "c1=${OrderRepository.pilotConsentAcceptedAt}; c2=${OrderRepository.authCode}; c3=${OrderRepository.deviceUid}"
                 )
                 onAccepted()
             },
@@ -1122,7 +1122,7 @@ private fun MonitoringSettingsMenu(onOpenFailedRecords: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = {
-                        runCatching { uriHandler.openUri("https://t.me/Guide334Bot") }
+                        runCatching { uriHandler.openUri(SupportLink.url()) }
                     }) {
                         Text("升級 Premium")
                     }
@@ -1150,12 +1150,13 @@ private fun MonitoringSettingsMenu(onOpenFailedRecords: () -> Unit) {
 fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
     val context = LocalContext.current
     val orders = OrderRepository.orders
+    val taggedMentions = OrderRepository.taggedMentionMessages
     val displayMode = OrderRepository.orderDisplayMode
     val premiumEnabled = OrderRepository.isPremiumFeatureEnabled()
     val fusedLocationClient = remember { LocationServices.getFusedLocationProviderClient(context) }
     val visibleOrders = orders.filter { OrderRepository.matchesDisplayMode(it) }
     val groupedOrders = visibleOrders.groupBy { it.groupName }
-    var etaFallback by remember { mutableStateOf("準") }
+    var etaFallback by remember { mutableStateOf(OrderRepository.READY_REPLY_TEXT) }
 
     // [新增] 捲動狀態與自動捲動邏輯
     val listState = rememberLazyListState()
@@ -1173,25 +1174,59 @@ fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
     }
 
     LaunchedEffect(displayMode, premiumEnabled, orders.firstOrNull()?.id, orders.size) {
-        if (displayMode == OrderDisplayMode.HOMECOMING && orders.isNotEmpty()) {
-            OrderRepository.refreshHomecomingDropoffCoordinates(orders.toList())
-        } else if (displayMode == OrderDisplayMode.NEARBY && premiumEnabled && orders.isNotEmpty()) {
+        val orderSnapshot = orders.toList()
+        if (premiumEnabled && orderSnapshot.isNotEmpty()) {
+            OrderRepository.refreshFatOrderCoordinates(orderSnapshot)
+        }
+        if (displayMode == OrderDisplayMode.H && orderSnapshot.isNotEmpty()) {
+            OrderRepository.refreshHomecomingDropoffCoordinates(orderSnapshot)
+        }
+    }
+
+    LaunchedEffect(displayMode, premiumEnabled, OrderRepository.nearbyShowsReservationOrders, orders.firstOrNull()?.id, orders.size) {
+        while (displayMode == OrderDisplayMode.N && premiumEnabled && orders.isNotEmpty()) {
+            val orderSnapshot = orders.toList()
             fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
                 .addOnSuccessListener { loc ->
                     if (loc != null) {
-                        OrderRepository.refreshNearbyEtas(loc.latitude, loc.longitude, orders.toList())
+                        OrderRepository.refreshNearbyEtas(loc.latitude, loc.longitude, orderSnapshot)
                     } else {
                         OrderRepository.nearbyFilterStatus = "附近：無法取得手機定位"
                     }
                 }
                 .addOnFailureListener { err ->
                     OrderRepository.nearbyFilterStatus = "附近：定位失敗"
-                    OrderRepository.sendLogToServer("NEARBY_FILTER_ETA", "current_location_failure=${err.message?.take(120).orEmpty()}")
+                    OrderRepository.sendLogToServer(WireLog.NEARBY_FILTER_ETA, "e1=${err.message?.take(120).orEmpty()}")
                 }
-        } else if (displayMode == OrderDisplayMode.FAT_ORDER && premiumEnabled && orders.isNotEmpty()) {
-            OrderRepository.refreshFatOrderCoordinates(orders.toList())
+            delay(60_000L)
         }
     }
+
+    /*
+    LaunchedEffect(displayMode, premiumEnabled, orders.firstOrNull()?.id, orders.size) {
+        val orderSnapshot = orders.toList()
+        if (premiumEnabled && orderSnapshot.isNotEmpty()) {
+            OrderRepository.refreshFatOrderCoordinates(orderSnapshot)
+        }
+        if (displayMode == OrderDisplayMode.H && orderSnapshot.isNotEmpty()) {
+            OrderRepository.refreshHomecomingDropoffCoordinates(orderSnapshot)
+        } else if (displayMode == OrderDisplayMode.N && premiumEnabled && orderSnapshot.isNotEmpty()) {
+            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        OrderRepository.refreshNearbyEtas(loc.latitude, loc.longitude, orderSnapshot)
+                    } else {
+                        OrderRepository.nearbyFilterStatus = "附近：無法取得手機定位"
+                    }
+                }
+                .addOnFailureListener { err ->
+                    OrderRepository.nearbyFilterStatus = "附近：定位失敗"
+                    OrderRepository.sendLogToServer(WireLog.NEARBY_FILTER_ETA, "e1=${err.message?.take(120).orEmpty()}")
+                }
+        }
+    }
+
+    */
 
     Scaffold(
         topBar = {
@@ -1221,45 +1256,45 @@ fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
-                            selected = displayMode == OrderDisplayMode.ALL,
+                            selected = displayMode == OrderDisplayMode.A,
                             onClick = {
                                 OrderRepository.isMonitoringActive = true
-                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.ALL)
+                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.A)
                             },
                             label = { Text("全部", maxLines = 1, fontSize = 12.sp) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
-                            selected = displayMode == OrderDisplayMode.HOMECOMING,
+                            selected = displayMode == OrderDisplayMode.H,
                             onClick = {
                                 OrderRepository.isMonitoringActive = true
-                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.HOMECOMING)
+                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.H)
                             },
                             label = { Text("歸巢", maxLines = 1, fontSize = 12.sp) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
-                            selected = displayMode == OrderDisplayMode.NEARBY,
+                            selected = displayMode == OrderDisplayMode.N,
                             enabled = premiumEnabled,
                             onClick = {
                                 OrderRepository.isMonitoringActive = true
-                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.NEARBY)
+                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.N)
                             },
                             label = { Text("附近", maxLines = 1, fontSize = 12.sp) },
                             modifier = Modifier.weight(1f)
                         )
                         FilterChip(
-                            selected = displayMode == OrderDisplayMode.FAT_ORDER,
+                            selected = displayMode == OrderDisplayMode.F,
                             enabled = premiumEnabled,
                             onClick = {
                                 OrderRepository.isMonitoringActive = true
-                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.FAT_ORDER)
+                                OrderRepository.setOrderDisplayMode(context, OrderDisplayMode.F)
                             },
                             label = { Text("肥單", maxLines = 1, fontSize = 12.sp) },
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    if (displayMode == OrderDisplayMode.HOMECOMING) {
+                    if (displayMode == OrderDisplayMode.H) {
                         OutlinedTextField(
                             value = OrderRepository.homecomingKeywords,
                             onValueChange = {
@@ -1285,14 +1320,14 @@ fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
                             color = Color(0xFF757575),
                             modifier = Modifier.padding(top = 6.dp)
                         )
-                    } else if (displayMode == OrderDisplayMode.NEARBY) {
+                    } else if (displayMode == OrderDisplayMode.N) {
                         Text(
                             text = "${OrderRepository.nearbyFilterStatus}；${if (OrderRepository.nearbyShowsReservationOrders) "含預約" else "不含預約"}；已隱藏 ${orders.size - visibleOrders.size} 筆。",
                             fontSize = 11.sp,
                             color = Color(0xFF546E7A),
                             modifier = Modifier.padding(top = 6.dp)
                         )
-                    } else if (displayMode == OrderDisplayMode.FAT_ORDER) {
+                    } else if (displayMode == OrderDisplayMode.F) {
                         Text(
                             text = "肥單模式只顯示預估高價值訂單；資料不足已隱藏 ${orders.size - visibleOrders.size} 筆。",
                             fontSize = 11.sp,
@@ -1323,9 +1358,16 @@ fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
             }
 
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceEvenly) {
-                listOf("準", "10", "15", "20").forEach { opt ->
+                listOf(OrderRepository.READY_REPLY_TEXT, "10", "15", "20").forEach { opt ->
                     FilterChip(selected = etaFallback == opt, onClick = { etaFallback = opt }, label = { Text(opt) })
                 }
+            }
+
+            if (taggedMentions.isNotEmpty()) {
+                TaggedMentionPanel(
+                    messages = taggedMentions.take(3),
+                    onClear = { OrderRepository.clearTaggedMentionMessages(context) }
+                )
             }
             
             LazyColumn(
@@ -1343,6 +1385,60 @@ fun MonitoringLayer(onBack: () -> Unit, onOpenFailedRecords: () -> Unit) {
                     }
                 }
                 item { Spacer(Modifier.height(80.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaggedMentionPanel(
+    messages: List<TaggedMentionMessage>,
+    onClear: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F4FF))
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("被標記訊息", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                TextButton(
+                    onClick = onClear,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text("清除", fontSize = 11.sp)
+                }
+            }
+            messages.forEach { item ->
+                val timeText = if (item.timestamp > 0L) {
+                    java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                        .format(java.util.Date(item.timestamp))
+                } else {
+                    ""
+                }
+                Text(
+                    text = listOf(item.groupName, item.dispatcher, timeText)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" / "),
+                    fontSize = 10.sp,
+                    color = Color(0xFF546E7A),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = item.message,
+                    fontSize = 13.sp,
+                    color = Color(0xFF102A43),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
             }
         }
     }
@@ -1437,8 +1533,9 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
     val fatOrderBadgeLabel = OrderRepository.fatOrderBadgeLabel(order)
     val fatOrderDetailText = OrderRepository.fatOrderDetailText(order)
     val isReservation = OrderRepository.isReservationOrder(order)
-    val isNearbyVisible = (isReservation && OrderRepository.nearbyShowsReservationOrders) ||
-        (nearbyEtaMinutes != null && nearbyEtaMinutes <= OrderRepository.currentNearbyMaxMinutes())
+    val isNearbyEtaVisible = OrderRepository.isNearbyEtaWithinLimit(order)
+    val isNearbyVisible = OrderRepository.isNearbyOrderVisible(order)
+    val isNearbyReservationVisible = isNearbyVisible && isReservation
     val isFatVisible = fatOrderBadgeLabel != null
     val cardContainerColor = when {
         isJumpOnly || isReviewOnly -> Color(0xFFFFF3E0)
@@ -1471,16 +1568,16 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                     OrderRepository.recordUserClicked(order, etaFallback, clickHoldReason)
                     if (order.isTagMessage) {
                         OrderRepository.activeMentionOnly = false
-                        OrderAccessibilityService.isProcessingTag = true
-                        OrderAccessibilityService.isTaskPending = true
-                        OrderAccessibilityService.currentProcessingOrderId = order.id
+                        A2.isProcessingTag = true
+                        A2.isTaskPending = true
+                        A2.currentProcessingOrderId = order.id
                     } else {
                         if (!OrderRepository.isAutomaticSendingAllowed()) {
                             Toast.makeText(context, "${OrderRepository.automationHoldReason()}：僅開啟 LINE", Toast.LENGTH_SHORT).show()
                             OrderRepository.clearActive()
                             OrderRepository.recordAttemptSendResult(order.id, "remote_hold_jump", "remote_automation_disabled")
-                            OrderAccessibilityService.isProcessingTag = false
-                            OrderAccessibilityService.isTaskPending = false
+                            A2.isProcessingTag = false
+                            A2.isTaskPending = false
                         } else if (isJumpOnly) {
                             val toastText = if (order.isLikelyTruncated) {
                                 "疑似截斷：跳轉後只標記，不貼路名/ETA"
@@ -1496,25 +1593,27 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                             OrderRepository.activeHoldForReview = true
                             OrderRepository.activeMentionOnly = true
                             OrderRepository.activeMentionVerified = false
-                            OrderAccessibilityService.isProcessingTag = false
-                            OrderAccessibilityService.isTaskPending = true
-                            OrderAccessibilityService.currentProcessingOrderId = order.id
+                            A2.isProcessingTag = false
+                            A2.isTaskPending = true
+                            A2.currentProcessingOrderId = order.id
                         } else {
                             OrderRepository.currentTrackingMode = TrackingMode.CLICKED
                             OrderRepository.activeGroupName = order.groupName
                             OrderRepository.activeDispatcher = order.dispatcher
-                            OrderRepository.activeRoadName = order.roadName
+                            val claimPayloadBase = OrderRepository.buildClaimPayloadBase(order)
+                            val shouldRequestEta = OrderRepository.shouldRequestEtaForClaim(order, etaFallback)
+                            OrderRepository.activeRoadName = claimPayloadBase
                             OrderRepository.beginEtaDecision(
                                 orderId = order.id,
                                 fallback = etaFallback,
-                                readyImmediately = etaFallback == "準"
+                                readyImmediately = !shouldRequestEta
                             )
                             OrderRepository.activeHoldForReview = !canAutoReply
                             OrderRepository.activeMentionOnly = false
                             OrderRepository.activeMentionVerified = OrderRepository.isNoMentionGroup(order.groupName)
-                            OrderAccessibilityService.isProcessingTag = false
+                            A2.isProcessingTag = false
                             
-                            if (etaFallback != "準") {
+                            if (shouldRequestEta) {
                                 fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
                                     .addOnSuccessListener { loc ->
                                         if (loc != null) {
@@ -1523,24 +1622,24 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                                                 if (mins >= 0) {
                                                     OrderRepository.completeEtaSuccess(
                                                         order.id,
-                                                        if (mins == 0) "準" else mins.toString()
+                                                        OrderRepository.decideClaimEtaText(order, etaFallback, mins)
                                                     )
                                                 } else {
                                                     OrderRepository.completeEtaFailure(order.id, "api_failed")
                                                 }
                                             }
                                         } else {
-                                            OrderRepository.sendLogToServer("ETA_FAIL", "current_location_null; fallback=$etaFallback; dest=$etaTarget")
+                                            OrderRepository.sendLogToServer(WireLog.ETA_FAIL, "current_location_null; fallback=$etaFallback; dest=$etaTarget")
                                             OrderRepository.completeEtaFailure(order.id, "current_location_null")
                                         }
                                     }
                                     .addOnFailureListener { err ->
-                                        OrderRepository.sendLogToServer("ETA_FAIL", "current_location_failure=${err.message}; fallback=$etaFallback; dest=$etaTarget")
-                                        OrderRepository.completeEtaFailure(order.id, "current_location_failure")
+                                        OrderRepository.sendLogToServer(WireLog.ETA_FAIL, "e1=${err.message}; fb=$etaFallback; d=$etaTarget")
+                                        OrderRepository.completeEtaFailure(order.id, "e1")
                                     }
                             }
-                            OrderAccessibilityService.isTaskPending = true
-                            OrderAccessibilityService.currentProcessingOrderId = order.id
+                            A2.isTaskPending = true
+                            A2.currentProcessingOrderId = order.id
                         }
                     }
                     
@@ -1548,9 +1647,9 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                         ActivityOptions.makeBasic().setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle()
                     } else null
                     val jumpRequestedAt = System.currentTimeMillis()
-                    OrderAccessibilityService.lastJumpRequestedAtMs = jumpRequestedAt
+                    A2.lastJumpRequestedAtMs = jumpRequestedAt
                     OrderRepository.sendLogToServer(
-                        "LINE_JUMP_REQUESTED",
+                        WireLog.LINE_JUMP_REQUESTED,
                         listOf(
                             "order_id=${order.id.take(80)}",
                             "group=${order.groupName.replace(Regex("\\s+"), " ").take(80)}",
@@ -1565,7 +1664,7 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                     try { order.pendingIntent?.send(context, 0, null, null, null, null, options) } 
                     catch (e: Exception) { 
                         OrderRepository.sendLogToServer(
-                            "LINE_JUMP_FALLBACK_LAUNCH",
+                            WireLog.LINE_JUMP_FALLBACK_LAUNCH,
                             "order_id=${order.id.take(80)}; error=${e.javaClass.simpleName}:${e.message?.take(120).orEmpty()}"
                         )
                         val intent = context.packageManager.getLaunchIntentForPackage("jp.naver.line.android")
@@ -1576,7 +1675,7 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                     val unicodeInfo = OrderRepository.extractEmojiUnicodes(order.fullContent)
                     val debugPacket = "【手動報修】\n內容: ${order.fullContent}\n發現符號: $unicodeInfo\n解析上車: ${order.roadName}\n解析下車: ${order.destination}\n來源: ${order.groupName}"
                     OrderRepository.addFailedParsing(context, debugPacket)
-                    OrderRepository.sendLogToServer("MANUAL_REPORT", debugPacket)
+                    OrderRepository.sendLogToServer(WireLog.MANUAL_REPORT, debugPacket)
                     Toast.makeText(context, "已紀錄並回傳錯誤，感謝回報！", Toast.LENGTH_SHORT).show()
                 }
             ),
@@ -1608,7 +1707,7 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                         foreground = Color(0xFF111820)
                     )
                 }
-                runtimeState?.let { state ->
+                if (BuildConfig.DEBUG) runtimeState?.let { state ->
                     val stateLabel = when (state.state) {
                         "ACTIVE" -> "有效"
                         "CLAIM_ATTEMPTED" -> "已搶"
@@ -1648,10 +1747,10 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                 )
             }
 
-            runtimeState?.let { state ->
+            if (BuildConfig.DEBUG) runtimeState?.let { state ->
                 val reason = state.stateReason.takeIf { it.isNotBlank() }?.let { " / $it" }.orEmpty()
                 Text(
-                    text = "Runtime: ${state.state}$reason",
+                    text = "Run" + "time: ${state.state}$reason",
                     fontSize = scaledSp(11),
                     color = runtimeStateColor,
                     fontWeight = FontWeight.Bold,
@@ -1661,17 +1760,17 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
                 )
             }
 
-            if (OrderRepository.isReservationOrder(order)) {
+            if (isNearbyEtaVisible) {
                 Text(
-                    text = "附近: 預約單",
+                    text = "附近: ETA ${nearbyEtaMinutes}分內",
                     fontSize = scaledSp(12),
                     color = Color(0xFF1565C0),
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(bottom = 3.dp)
                 )
-            } else if (nearbyEtaMinutes != null && nearbyEtaMinutes <= OrderRepository.currentNearbyMaxMinutes()) {
+            } else if (isNearbyReservationVisible) {
                 Text(
-                    text = "附近: ETA ${nearbyEtaMinutes}分內",
+                    text = "附近: 預約單",
                     fontSize = scaledSp(12),
                     color = Color(0xFF1565C0),
                     fontWeight = FontWeight.Bold,
@@ -1753,7 +1852,7 @@ fun OrderCard(order: CapturedOrder, etaFallback: String, fusedLocationClient: co
 
 fun isNotificationServiceEnabled(context: Context) = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 fun isAccessibilityServiceEnabled(context: Context): Boolean {
-    val expected = ComponentName(context, OrderAccessibilityService::class.java)
+    val expected = ComponentName(context, A2::class.java)
     val enabledServices = Settings.Secure.getString(
         context.contentResolver,
         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES

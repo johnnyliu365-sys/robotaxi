@@ -1,6 +1,10 @@
 package com.example.myapplication
 
-data class OrderParserRules(
+internal const val C_P0 = "f1"
+internal const val C_P1 = "f2"
+internal const val C_P2 = "f3"
+
+class OrderParserRules(
     val dynamicNoiseRegex: Regex? = null,
     val dynamicPickupTags: List<String> = emptyList(),
     val dynamicDestTags: List<String> = emptyList()
@@ -14,24 +18,24 @@ enum class EvidenceConfidence {
 }
 
 enum class OrderRiskFlag {
-    PICKUP_MISSING,
-    PICKUP_LOW_CONFIDENCE,
-    DROPOFF_MISSING,
-    DROPOFF_LOW_CONFIDENCE,
-    DROPOFF_UNGEOCODED,
-    MULTI_DROPOFF,
-    NOTIFICATION_TRUNCATED,
-    INTEGRATED_SPLIT_RISK,
-    MANUAL_REVIEW_REQUIRED
+    R1,
+    R2,
+    R3,
+    R4,
+    R5,
+    R6,
+    R7,
+    R8,
+    R9
 }
 
-data class DropoffCandidate(
+class DropoffCandidate(
     val text: String,
     val confidence: EvidenceConfidence,
     val sourceRule: String = ""
 )
 
-data class ParsedOrder(
+class ParsedOrder(
     val sourceText: String,
     val cleanedText: String,
     val pickup: String,
@@ -78,12 +82,12 @@ object OrderParser {
 
     private val pickupTags = listOf(
         "\u2B06\uFE0F車", "\u2B06\uFE0F", "\u2B06車", "\u2B06", "\uD83D\uDCCD", "\uD83D\uDEA9",
-        "#上車點", "#上車", "上車地點", "上車地址", "上車點", "上車", "上：", "上:",
+        "#上車點", "#上車", "這裡上車", "上車地點", "上車地址", "上車點", "上車", "上：", "上:",
         "⬆️車", "⬆️", "⬆車", "⬆"
     )
 
     private val destTags = listOf(
-        "\u2B07\uFE0F車", "\u2B07\uFE0F", "\u2B07車", "\u2B07", "目的地", "下車地點", "下車地址", "下車點",
+        "\u2B07\uFE0F車", "\u2B07\uFE0F", "\u2B07車", "\u2B07", "目的地", "這裡下車", "下車地點", "下車地址", "下車點",
         "下車", "下：", "下:", "⬇️車", "⬇️", "⬇車", "⬇", "🔽", "目的", "目地", "客下"
     )
 
@@ -266,7 +270,7 @@ object OrderParser {
                 cleanedText = "",
                 pickup = PARSING_PICKUP,
                 confidence = 0.0,
-                failureReason = "blank_after_noise_filter",
+                failureReason = C_P2,
                 filteredLines = filteredLines
             )
         }
@@ -530,12 +534,12 @@ object OrderParser {
         val confidence = calculateConfidence(normPickup, normDest, matchedRules)
         val distinctRules = matchedRules.distinct()
         val failureReason = when {
-            normPickup == PARSING_PICKUP || normPickup.isBlank() -> "missing_pickup"
+            normPickup == PARSING_PICKUP || normPickup.isBlank() -> C_P0
             coordinatePickup != null && normPickup == coordinatePickup.displayLabel -> null
             distinctRules.contains("raw_flow_pickup_to_destination") -> null
             distinctRules.contains("pickup_label") && isUserVisiblePickupEvidence(normPickup) -> null
             distinctRules.contains("pickup_text_before_destination") && isUserVisiblePickupEvidence(normPickup) -> null
-            !isLikelyAddress(normPickup) && !isKnownShortPoiAlias(normPickup) && !isLikelyPickupPoiName(normPickup) -> "invalid_pickup"
+            !isLikelyAddress(normPickup) && !isKnownShortPoiAlias(normPickup) && !isLikelyPickupPoiName(normPickup) -> C_P1
             else -> null
         }
         val landmarkNavigationTarget = resolveKnownLandmarkNavigationTarget(normPickup, lines, usedLineIndices)
@@ -1073,7 +1077,7 @@ object OrderParser {
         matchedRules: List<String>,
         hasCoordinatePickup: Boolean
     ): EvidenceConfidence {
-        if (pickup.isBlank() || pickup == PARSING_PICKUP || failureReason == "missing_pickup") {
+        if (pickup.isBlank() || pickup == PARSING_PICKUP || failureReason == C_P0) {
             return EvidenceConfidence.NONE
         }
         if (failureReason != null) return EvidenceConfidence.LOW
@@ -1153,33 +1157,33 @@ object OrderParser {
         dropoffCandidates: List<DropoffCandidate>
     ): List<OrderRiskFlag> {
         val flags = mutableListOf<OrderRiskFlag>()
-        if (failureReason == "missing_pickup") flags += OrderRiskFlag.PICKUP_MISSING
+        if (failureReason == C_P0) flags += OrderRiskFlag.R1
         if (pickupConfidence == EvidenceConfidence.NONE || pickupConfidence == EvidenceConfidence.LOW) {
-            flags += OrderRiskFlag.PICKUP_LOW_CONFIDENCE
+            flags += OrderRiskFlag.R2
         }
-        if (dropoffCandidates.isEmpty()) flags += OrderRiskFlag.DROPOFF_MISSING
-        if (dropoffConfidence == EvidenceConfidence.LOW) flags += OrderRiskFlag.DROPOFF_LOW_CONFIDENCE
-        if (normDest.isNotBlank()) flags += OrderRiskFlag.DROPOFF_UNGEOCODED
-        if (dropoffCandidates.size > 1) flags += OrderRiskFlag.MULTI_DROPOFF
+        if (dropoffCandidates.isEmpty()) flags += OrderRiskFlag.R3
+        if (dropoffConfidence == EvidenceConfidence.LOW) flags += OrderRiskFlag.R4
+        if (normDest.isNotBlank()) flags += OrderRiskFlag.R5
+        if (dropoffCandidates.size > 1) flags += OrderRiskFlag.R6
         if (
             sourceText.contains("...") ||
             sourceText.contains("…") ||
             hasTruncatedNotificationShape(sourceText, normPickup, dropoffCandidates)
         ) {
-            flags += OrderRiskFlag.NOTIFICATION_TRUNCATED
+            flags += OrderRiskFlag.R7
         }
         if (hasDenseIntegratedShape(sourceText) && !hasSingleExplicitPickupDestinationPair(sourceText)) {
-            flags += OrderRiskFlag.INTEGRATED_SPLIT_RISK
+            flags += OrderRiskFlag.R8
         }
         if (flags.any {
                 it in setOf(
-                    OrderRiskFlag.PICKUP_MISSING,
-                    OrderRiskFlag.PICKUP_LOW_CONFIDENCE,
-                    OrderRiskFlag.DROPOFF_LOW_CONFIDENCE,
-                    OrderRiskFlag.NOTIFICATION_TRUNCATED
+                    OrderRiskFlag.R1,
+                    OrderRiskFlag.R2,
+                    OrderRiskFlag.R4,
+                    OrderRiskFlag.R7
                 )
             }) {
-            flags += OrderRiskFlag.MANUAL_REVIEW_REQUIRED
+            flags += OrderRiskFlag.R9
         }
         return flags.distinct()
     }
@@ -1218,10 +1222,10 @@ object OrderParser {
     private fun hasSingleExplicitPickupDestinationPair(text: String): Boolean {
         val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
         val pickupLabelCount = lines.count {
-            Regex("(?:\\[P_TAG\\]|^\\s*(?:上車|上車地點|上車地址|上車點|上：|上:))").containsMatchIn(it)
+            Regex("(?:\\[P_TAG\\]|^\\s*(?:這裡上車|上車|上車地點|上車地址|上車點|上：|上:))").containsMatchIn(it)
         }
         val destinationLabelCount = lines.count {
-            Regex("(?:\\[D_TAG\\]|^\\s*(?:下車|下車地點|下車地址|下車點|目地|目的地|目的|下：|下:))")
+            Regex("(?:\\[D_TAG\\]|^\\s*(?:這裡下車|下車|下車地點|下車地址|下車點|目地|目的地|目的|下：|下:))")
                 .containsMatchIn(it)
         }
         return pickupLabelCount == 1 && destinationLabelCount == 1
@@ -1229,8 +1233,10 @@ object OrderParser {
 
     private fun isPotentialPickupLine(line: String): Boolean {
         if (isRouteStopLine(line)) return false
+        if (isArrowRouteStopLine(line)) return false
         if (isDestinationCueLine(line)) return false
         if (isParentheticalRemarkLine(line)) return false
+        if (isReservationHeaderOnlyLine(line)) return false
         val candidate = line.substringBefore("[D_TAG]").trim()
         val hasContextualShortPoi = hasFleetPickupPrefix(candidate) && isKnownShortPoiAlias(candidate)
         return (isLikelyAddress(candidate) || hasContextualShortPoi) && !isGenericDistrictOnly(candidate)
@@ -1253,6 +1259,7 @@ object OrderParser {
         if (isGenericDistrictOnly(normalized)) return false
         if (isRemarkTail(normalized)) return false
         if (isStandaloneTimeLine(normalized)) return false
+        if (isReservationHeaderOnlyLine(text)) return false
         if (isDestinationCueLine(normalized)) return false
         if (normalized.contains("@")) return false
         if (normalized.contains("司機") || normalized.contains("駕駛") || normalized.contains("車型") ||
@@ -1267,6 +1274,11 @@ object OrderParser {
 
     private fun isRouteStopLine(line: String): Boolean {
         return Regex("^\\s*(?:中途|停靠點|停靠|暫停點)\\s*[：:]").containsMatchIn(line)
+    }
+
+    private fun isArrowRouteStopLine(line: String): Boolean {
+        val trimmed = line.trimStart()
+        return trimmed.startsWith("➜") || trimmed.startsWith("➡") || trimmed.startsWith("→")
     }
 
     private fun extractRouteStopRemarks(text: String): List<String> {
@@ -1394,6 +1406,16 @@ object OrderParser {
     private fun isStandaloneTimeLine(line: String): Boolean {
         val compact = line.replace("\\s+".toRegex(), "")
         return Regex("^(現在|稍後)?(\\d{1,2}[:：]\\d{2}|\\d{4}|\\d{1,2}點|\\d{1,2}\\.)$").matches(compact)
+    }
+
+    private fun isReservationHeaderOnlyLine(line: String): Boolean {
+        val compact = line
+            .replace("\\s+".toRegex(), "")
+            .trim('(', ')', '（', '）')
+        if (compact in setOf("尚未到轉發時間", "未到轉發時間")) return true
+        return Regex(
+            "^(?:⏰)?(?:預約|叫車時間|時間)?(?:\\d{1,2}/\\d{1,2})?(?:\\d{1,2}[:：]\\d{2}|\\d{4})(?:尚未到轉發時間)?$"
+        ).matches(compact)
     }
 
     private fun isGenericDistrictOnly(text: String): Boolean {
@@ -1570,7 +1592,7 @@ object OrderParser {
         if (compact.contains("到皆標")) return true
         if (compact.contains("市區單") && !compact.any { it.isDigit() }) return true
         if (compact.contains("市區叫車") && !compact.any { it.isDigit() }) return true
-        if (compact.startsWith("時間") || compact.startsWith("日期") || compact.startsWith("備註")) return true
+        if (compact.startsWith("時間") || compact.startsWith("日期") || compact.startsWith("備註") || compact.startsWith("備注")) return true
         return false
     }
 
@@ -1580,6 +1602,10 @@ object OrderParser {
         text = normalizeAirportTerminalAliases(text)
         text = text.replace(Regex("^\\d+[.。．、]\\s*"), "").trim()
         text = text.replace(Regex("^(?:⬆️|⬇️|⬆|⬇|📍|🚩|\\[P_TAG\\]|\\[D_TAG\\]|[●：:!！])+"), "").trim()
+        text = text.replace(
+            Regex("^[A-ZＧＣＭＷＫＹＭgcmwkmy]\\s*(?:\\d{4}|\\d{1,2}[:：]\\d{2})\\s*(?=\\S)"),
+            ""
+        ).trim()
         text = text.replace(Regex("^[A-ZＧＣＭＷＫＹＭgcmwkmy]\\s+(?=\\S)"), "").trim()
         text = text.replace(Regex("^[GYKＹgyk](?=[\\u4e00-\\u9fa5])"), "").trim()
         text = text.replace(Regex("^[MＭ](?=[\\u4e00-\\u9fa5]{1,8}(?:市|縣|區|鄉|鎮|路|街|大道|段|巷|弄|號))"), "").trim()
@@ -1638,7 +1664,7 @@ object OrderParser {
         val match = Regex("^([^\\n：:]{1,24})\\s*[：:]\\s*(\\S.*)$").find(raw) ?: return raw
         val prefix = match.groupValues[1].trim()
         val body = match.groupValues[2].trim()
-        val reservedLabels = setOf("上車", "下車", "目地", "目的", "目的地", "時間", "日期", "備註", "叫車", "我要叫車")
+        val reservedLabels = setOf("上車", "下車", "這裡上車", "這裡下車", "目地", "目的", "目的地", "時間", "日期", "備註", "備注", "叫車", "我要叫車")
         if (prefix in reservedLabels) return raw
         if (isLikelySpeakerName(prefix)) return body
         return raw

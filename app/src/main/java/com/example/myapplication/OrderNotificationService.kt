@@ -10,7 +10,7 @@ import android.util.Log
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
 
-class OrderNotificationService : NotificationListenerService() {
+class A1 : NotificationListenerService() {
 
     private val lastProcessedKeys = mutableSetOf<String>()
     private val semanticHistory = mutableMapOf<String, Long>()
@@ -94,8 +94,8 @@ class OrderNotificationService : NotificationListenerService() {
 
     private fun preNormalizeTags(input: String): String {
         var text = input
-        val pTags = listOf("\u2B06\uFE0F車", "\u2B06\uFE0F", "\uD83D\uDCCD", "\uD83D\uDEA9", "#上車點", "上車地點", "上車點", "⬆️車", "⬆️")
-        val dTags = listOf("\u2B07\uFE0F車", "\u2B07\uFE0F", "目的地", "下車地點", "下車點", "⬇️車", "⬇️", "目的", "目地", "客下")
+        val pTags = listOf("\u2B06\uFE0F車", "\u2B06\uFE0F", "\uD83D\uDCCD", "\uD83D\uDEA9", "#上車點", "這裡上車", "上車地點", "上車點", "⬆️車", "⬆️")
+        val dTags = listOf("\u2B07\uFE0F車", "\u2B07\uFE0F", "目的地", "這裡下車", "下車地點", "下車點", "⬇️車", "⬇️", "目的", "目地", "客下")
         pTags.forEach { text = text.replace(it, "[P_TAG]") }
         dTags.forEach { text = text.replace(it, "[D_TAG]") }
         return text
@@ -285,7 +285,7 @@ class OrderNotificationService : NotificationListenerService() {
             val recovered = firstIncomplete && !updateIncomplete && updateScore > firstScore
             val decisionChanged = notificationDecisionHint(update) != firstHint
             OrderRepository.sendLogToServer(
-                "INGEST_UPDATE_TIMING",
+                WireLog.INGEST_UPDATE_TIMING,
                 listOf(
                     "notification_key=${notificationKey.replace("\n", " ").take(160)}",
                     "first_ingest_sequence=${first.ingestSequence}",
@@ -314,8 +314,8 @@ class OrderNotificationService : NotificationListenerService() {
                 "#${snapshot.ingestSequence}:${selectNotificationText(snapshot.candidates).replace("\n", " ").take(90)}"
             }
             OrderRepository.sendLogToServer(
-                "DUPLICATE_CLASSIFICATION",
-                "classification=NOTIFICATION_UPDATE; key=$notificationKey; count=${uniqueSnapshots.size}; sequences=${uniqueSnapshots.joinToString(",") { it.ingestSequence.toString() }}; excerpts=$excerpts"
+                WireLog.DUPLICATE_CLASSIFICATION,
+                "${WireLog.cls(WireLog.C_NOTIFICATION_UPDATE)}; key=$notificationKey; count=${uniqueSnapshots.size}; sequences=${uniqueSnapshots.joinToString(",") { it.ingestSequence.toString() }}; excerpts=$excerpts"
             )
         }
 
@@ -414,16 +414,18 @@ class OrderNotificationService : NotificationListenerService() {
                     logDroppedNotification("tag_sender_not_allowed", snapshot)
                     return
                 }
-                sendParsedOrderToRepository(
-                    pendingIntent = snapshot.source.pendingIntent,
-                    group = snapshot.groupName,
-                    disp = snapshot.dispatcher,
-                    parsed = OrderParser.parseTagMessage(snapshot.rawText, userTag),
-                    isTag = true,
-                    rawNotificationText = snapshot.rawText,
-                    notificationSnapshot = snapshot.source,
-                    receivedAt = snapshot.source.receivedAt
-                )
+                val taggedMessage = NotificationMentionPolicy.extractUserTagMessage(snapshot.rawText, userTag)
+                    ?: snapshot.rawText
+                mainHandler.post {
+                    OrderRepository.addTaggedMentionMessage(
+                        context = applicationContext,
+                        groupName = snapshot.groupName,
+                        dispatcher = snapshot.dispatcher,
+                        message = taggedMessage,
+                        rawText = snapshot.rawText,
+                        timestamp = snapshot.source.receivedAt
+                    )
+                }
                 return
             }
 
@@ -442,28 +444,125 @@ class OrderNotificationService : NotificationListenerService() {
                     return
                 }
             }
-            val rules = currentParserRules()
-            OrderParser.parseNotificationMessage(snapshot.rawText, snapshot.groupName, rules).forEach { parsed ->
-                sendParsedOrderToRepository(
-                    pendingIntent = snapshot.source.pendingIntent,
-                    group = snapshot.groupName,
-                    disp = snapshot.dispatcher,
-                    parsed = parsed,
-                    isTag = false,
-                    rawNotificationText = snapshot.rawText,
-                    notificationSnapshot = snapshot.source,
-                    receivedAt = snapshot.source.receivedAt
-                )
-            }
+            resolveBackendNotificationAndSend(snapshot)
         } catch (e: Exception) {
             Log.e("SCAN_LOG", "快照解析異常: ${e.message}")
+        }
+    }
+
+    private fun resolveBackendNotificationAndSend(snapshot: ResolvedNotificationSnapshot) {
+        OrderRepository.resolveNotificationDecision(
+            rawText = snapshot.rawText,
+            groupName = snapshot.groupName,
+            dispatcher = snapshot.dispatcher,
+            receivedAt = snapshot.source.receivedAt,
+            ingestSequence = snapshot.source.ingestSequence
+        ) { result ->
+            if (result?.status == "success") {
+                val orders = result.orders.filter { it.isOrder }
+                if (orders.isEmpty()) {
+                    logDroppedNotification("backend_no_order", snapshot)
+                    return@resolveNotificationDecision
+                }
+                orders.forEachIndexed { index, decision ->
+                    sendParsedOrderToRepository(
+                        pendingIntent = snapshot.source.pendingIntent,
+                        group = snapshot.groupName,
+                        disp = snapshot.dispatcher,
+                        parsed = decision.toParsedOrder(snapshot.rawText, result.parserVersion, index),
+                        isTag = false,
+                        rawNotificationText = snapshot.rawText,
+                        notificationSnapshot = snapshot.source,
+                        receivedAt = snapshot.source.receivedAt
+                    )
+                }
+                return@resolveNotificationDecision
+            }
+            sendLocalParserHoldFallback(snapshot, result?.errorMessage ?: "backend_resolve_unavailable")
+        }
+    }
+
+    private fun BackendOrderDecision.toParsedOrder(
+        rawText: String,
+        parserVersion: String,
+        index: Int
+    ): ParsedOrder {
+        val convertedRisks = riskFlags.mapNotNull { raw ->
+            runCatching { OrderRiskFlag.valueOf(raw.trim()) }.getOrNull()
+        }.toMutableList()
+        if ((!canAutoReply || likelyTruncated) && OrderRiskFlag.R8 !in convertedRisks) {
+            convertedRisks += OrderRiskFlag.R8
+        }
+        val reason = when {
+            pickup.isBlank() -> C_P0
+            failureReason.isNotBlank() && !canAutoReply -> failureReason
+            else -> null
+        }
+        return ParsedOrder(
+            sourceText = rawText,
+            cleanedText = rawText,
+            pickup = pickup,
+            destination = dropoff,
+            remarks = remarks,
+            orderTime = orderTime,
+            confidence = confidence,
+            failureReason = reason,
+            matchedRules = listOf(
+                "backend_decision",
+                parserVersion,
+                "idx=$index",
+                "type=$orderType",
+                "time=$orderTimeType"
+            ) + matchedRules,
+            pickupConfidence = if (pickup.isNotBlank()) EvidenceConfidence.HIGH else EvidenceConfidence.NONE,
+            dropoffConfidence = if (dropoff.isNotBlank()) EvidenceConfidence.HIGH else EvidenceConfidence.NONE,
+            riskFlags = convertedRisks.distinct()
+        )
+    }
+
+    private fun sendLocalParserHoldFallback(
+        snapshot: ResolvedNotificationSnapshot,
+        reason: String
+    ) {
+        val rules = currentParserRules()
+        OrderParser.parseNotificationMessage(snapshot.rawText, snapshot.groupName, rules).forEach { parsed ->
+            val risks = (parsed.riskFlags + OrderRiskFlag.R8).distinct()
+            val held = ParsedOrder(
+                sourceText = parsed.sourceText,
+                cleanedText = parsed.cleanedText,
+                pickup = parsed.pickup,
+                destination = parsed.destination,
+                remarks = parsed.remarks,
+                orderTime = parsed.orderTime,
+                confidence = parsed.confidence,
+                failureReason = parsed.failureReason,
+                matchedRules = parsed.matchedRules + "backend_fallback_hold:$reason",
+                filteredLines = parsed.filteredLines,
+                pickupLat = parsed.pickupLat,
+                pickupLng = parsed.pickupLng,
+                pickupNavigationTarget = parsed.pickupNavigationTarget,
+                pickupConfidence = parsed.pickupConfidence,
+                dropoffConfidence = parsed.dropoffConfidence,
+                riskFlags = risks,
+                dropoffCandidates = parsed.dropoffCandidates
+            )
+            sendParsedOrderToRepository(
+                pendingIntent = snapshot.source.pendingIntent,
+                group = snapshot.groupName,
+                disp = snapshot.dispatcher,
+                parsed = held,
+                isTag = false,
+                rawNotificationText = snapshot.rawText,
+                notificationSnapshot = snapshot.source,
+                receivedAt = snapshot.source.receivedAt
+            )
         }
     }
 
     private fun logSuppressedNotification(reason: String, snapshot: ResolvedNotificationSnapshot) {
         val excerpt = snapshot.rawText.replace("\n", " ").take(240)
         OrderRepository.sendLogToServer(
-            "NOTIF_SUPPRESSED",
+            WireLog.NOTIF_SUPPRESSED,
             "reason=$reason; group=${snapshot.groupName}; dispatcher=${snapshot.dispatcher}; " +
                 "traffic10=${snapshot.source.traffic.last10Seconds}; traffic60=${snapshot.source.traffic.last60Seconds}; " +
                 "excerpt=$excerpt"
@@ -476,7 +575,7 @@ class OrderNotificationService : NotificationListenerService() {
         val message = "reason=$reason; group=${snapshot.groupName}; dispatcher=${snapshot.dispatcher}; " +
             "traffic10=${snapshot.source.traffic.last10Seconds}; traffic60=${snapshot.source.traffic.last60Seconds}; " +
             "excerpt=$excerpt\nfields:\n${notificationEvidenceDebug(snapshot.source).take(900)}"
-        OrderRepository.sendLogToServer("NOTIF_DROPPED", message)
+        OrderRepository.sendLogToServer(WireLog.NOTIF_DROPPED, message)
     }
 
     private fun matchesDispatcherAlias(dispatcher: String, alias: String): Boolean {
@@ -678,7 +777,7 @@ class OrderNotificationService : NotificationListenerService() {
 
         parsed.filteredLines.takeIf { it.isNotEmpty() && group.isNotEmpty() }?.let { lines ->
             val logMessage = "群組: $group\n已過濾行: ${lines.joinToString(" | ")}"
-            OrderRepository.sendLogToServer("FILTERED_NOISE", logMessage)
+            OrderRepository.sendLogToServer(WireLog.FILTERED_NOISE, logMessage)
         }
 
         val normPickup = parsed.pickup
@@ -700,7 +799,7 @@ class OrderNotificationService : NotificationListenerService() {
                     val lastTime = semanticHistory[semanticKey] ?: 0L
                     if (now - lastTime < 60000) {
                         logDuplicateClassification(
-                            classification = "PARTIAL_DUPLICATE",
+                            classification = WireLog.C_PARTIAL_DUPLICATE,
                             uniqueId = uniqueId,
                             group = group,
                             disp = disp,
@@ -715,7 +814,7 @@ class OrderNotificationService : NotificationListenerService() {
 
             if (lastProcessedKeys.contains(uniqueId)) {
                 logDuplicateClassification(
-                    classification = "EXACT_DUPLICATE",
+                    classification = WireLog.C_EXACT_DUPLICATE,
                     uniqueId = uniqueId,
                     group = group,
                     disp = disp,
@@ -731,7 +830,7 @@ class OrderNotificationService : NotificationListenerService() {
 
         val blockingRisks = OrderAutomationPolicy.blockingRisks(parsed)
         val canAutoReply = OrderAutomationPolicy.canAutoReply(parsed, likelyTruncated, isTag)
-        val hasInvalidPickup = !isTag && parsed.failureReason == "missing_pickup"
+        val hasInvalidPickup = !isTag && parsed.failureReason == C_P0
         val suppressPickupGeocode = !isTag && parsed.matchedRules.contains("raw_flow_pickup_to_destination")
         val gridPickup = if (hasInvalidPickup) "地址解析中..." else normPickup
         val gridPickupTarget = if (hasInvalidPickup) "" else parsed.pickupNavigationTarget
@@ -768,7 +867,7 @@ class OrderNotificationService : NotificationListenerService() {
 
         if (!isTag) {
             OrderRepository.sendLogToServer(
-                "SHADOW_EVIDENCE",
+                WireLog.SHADOW,
                 buildShadowEvidencePacket(
                     order = order,
                     parsed = parsed,
@@ -793,7 +892,7 @@ class OrderNotificationService : NotificationListenerService() {
                     return@post
                 }
                 OrderRepository.addFailedParsing(applicationContext, debugPacket)
-                OrderRepository.sendLogToServer("AUTO_REPORT", debugPacket)
+                OrderRepository.sendLogToServer(WireLog.AUTO_REPORT, debugPacket)
             }
         }
     }
@@ -856,16 +955,16 @@ class OrderNotificationService : NotificationListenerService() {
         }
 
         OrderRepository.sendLogToServer(
-            "CLAIM_REPLY_EVIDENCE",
+            WireLog.CLAIM_REPLY,
             listOf(
-                "classification=SUSPECTED_DRIVER_CLAIM",
+                WireLog.cls(WireLog.C_SUSPECTED_DRIVER_CLAIM),
                 "claim_kind=${assessment.kind}",
                 "match_status=$matchStatus",
                 "group=${sanitizeAuditText(snapshot.groupName, 120)}",
                 "reply_sender=${sanitizeAuditText(snapshot.dispatcher, 80)}",
                 "reply_received_at_ms=${snapshot.source.receivedAt}",
                 "reply_ingest_sequence=${snapshot.source.ingestSequence}",
-                "nearby_order_count=${candidates.map { it.orderId }.distinct().size}",
+                "n1=${candidates.map { it.orderId }.distinct().size}",
                 "keyword_matched_order_count=${keywordCandidates.map { it.orderId }.distinct().size}",
                 "matched_order_id=${matchedOrder?.orderId?.take(120).orEmpty()}",
                 "matched_pickup=${sanitizeAuditText(matchedOrder?.pickup.orEmpty(), 120)}",
@@ -877,7 +976,7 @@ class OrderNotificationService : NotificationListenerService() {
                 "reply_text_source=${claimCandidate.source}",
                 "reply_text=${sanitizeAuditText(claimCandidate.text, 240)}",
                 "normalized_reply=${sanitizeAuditText(assessment.normalizedText, 120)}",
-                "nearby_orders=${sanitizeAuditText(nearbyOrders, 600)}"
+                "n2=${sanitizeAuditText(nearbyOrders, 600)}"
             ).joinToString("; ")
         )
         return true
@@ -924,9 +1023,9 @@ class OrderNotificationService : NotificationListenerService() {
         val userTag = OrderRepository.userTag.trim()
         val mentionsUserTag = NotificationMentionPolicy.isUserTagMention(snapshot.rawText, userTag)
         OrderRepository.sendLogToServer(
-            "DISPATCH_MENTION_EVIDENCE",
+            WireLog.DISPATCH_MENTION,
             listOf(
-                "classification=DISPATCHER_AT_TEXT",
+                WireLog.cls(WireLog.C_DISPATCHER_AT_TEXT),
                 "group=${sanitizeAuditText(snapshot.groupName, 120)}",
                 "dispatcher=${sanitizeAuditText(snapshot.dispatcher, 80)}",
                 "notice_received_at_ms=${snapshot.source.receivedAt}",
@@ -949,9 +1048,9 @@ class OrderNotificationService : NotificationListenerService() {
         ) ?: return false
         val deltaMs = snapshot.source.receivedAt - matchedOrder.receivedAt
         OrderRepository.sendLogToServer(
-            "COMPETITION_AUDIT",
+            WireLog.COMPETITION_AUDIT,
             listOf(
-                "classification=SUSPECTED_CLAIM_REPLY",
+                WireLog.cls(WireLog.C_SUSPECTED_CLAIM_REPLY),
                 "group=${snapshot.groupName}",
                 "reply_sender=${snapshot.dispatcher}",
                 "reply_received_at_ms=${snapshot.source.receivedAt}",
@@ -997,9 +1096,9 @@ class OrderNotificationService : NotificationListenerService() {
         notificationSnapshot: NotificationSnapshot?
     ) {
         OrderRepository.sendLogToServer(
-            "DUPLICATE_CLASSIFICATION",
+            WireLog.DUPLICATE_CLASSIFICATION,
             listOf(
-                "classification=$classification",
+                "${WireLog.F_CLASSIFICATION}=$classification",
                 "order_id=${uniqueId.take(120)}",
                 "ingest_sequence=${notificationSnapshot?.ingestSequence ?: 0L}",
                 "notification_key=${notificationSnapshot?.key.orEmpty().take(160)}",
@@ -1019,11 +1118,11 @@ class OrderNotificationService : NotificationListenerService() {
         return when {
             likelyTruncated -> "notification_truncated"
             blockingRisks.size == 1 &&
-                blockingRisks.contains(OrderRiskFlag.DROPOFF_MISSING) &&
+                blockingRisks.contains(OrderRiskFlag.R3) &&
                 normalizedDestination.isBlank() &&
                 parsed.isSuccess -> "pickup_only_missing_dropoff"
-            blockingRisks.isNotEmpty() -> "parser_risk:${blockingRisks.joinToString(",")}"
-            !parsed.isSuccess -> parsed.failureReason ?: "parser_failed"
+            blockingRisks.isNotEmpty() -> "p1:${blockingRisks.joinToString(",")}"
+            !parsed.isSuccess -> parsed.failureReason ?: "p2"
             else -> "auto_eligible"
         }
     }
@@ -1051,14 +1150,14 @@ class OrderNotificationService : NotificationListenerService() {
             !parsed.isSuccess -> "MANUAL_REVIEW"
             blockingRisks.isNotEmpty() -> "MANUAL_REVIEW"
             canAutoReply -> "AUTO_CANDIDATE"
-            else -> "PREFILL_HOLD"
+            else -> WireLog.reason({ WireLog.dbg("PREFILL", "HOLD") }, WireLog.R_PREFILL_HOLD)
         }
         val notificationFieldsDebug = notificationSnapshot?.let(::notificationEvidenceDebug).orEmpty()
         return listOf(
             "ShadowEvidence",
             "ingest_sequence=${order.ingestSequence}",
             "notification_key=${notificationSnapshot?.key.orEmpty().take(160)}",
-            "duplicate_classification=UNIQUE",
+            WireLog.dup(WireLog.D_UNIQUE),
             "order_id=${order.id.take(120)}",
             "received_at=${order.timestamp}",
             "group=${order.groupName}",
@@ -1073,11 +1172,11 @@ class OrderNotificationService : NotificationListenerService() {
             "remarks=${parsed.remarks}",
             "pickup_confidence=${parsed.pickupConfidence}",
             "dropoff_confidence=${parsed.dropoffConfidence}",
-            "risk_flags=${parsed.riskFlags.joinToString(",")}",
-            "blocking_risks=${blockingRisks.joinToString(",")}",
+            "k1=${parsed.riskFlags.joinToString(",")}",
+            "k2=${blockingRisks.joinToString(",")}",
             "matched_rules=${parsed.matchedRules.joinToString(",")}",
             "dropoff_candidates=${parsed.dropoffCandidates.joinToString(" | ") { "${it.text}/${it.confidence}/${it.sourceRule}" }}",
-            "parser_failure=${parsed.failureReason.orEmpty()}",
+            "k3=${parsed.failureReason.orEmpty()}",
             "likely_truncated=$likelyTruncated",
             "can_auto_reply=$canAutoReply",
             "review_reason=$reviewReason",
@@ -1140,7 +1239,7 @@ class OrderNotificationService : NotificationListenerService() {
                 val unicodeInfo = OrderRepository.extractEmojiUnicodes(cleanedText)
                 val debugPacket = "【自動報修】\n原文全文: $text\n解析片段: $cleanedText\n內容: $cleanedText\n發現符號: $unicodeInfo\n解析上車: $normPickup\n解析下車: $normDest\n來源: $group"
                 OrderRepository.addFailedParsing(applicationContext, debugPacket)
-                OrderRepository.sendLogToServer("AUTO_REPORT", debugPacket)
+                OrderRepository.sendLogToServer(WireLog.AUTO_REPORT, debugPacket)
             }
 
             if (!isTag && normPickup != "地址解析中..." && normPickup.isNotEmpty()) {
@@ -1226,7 +1325,7 @@ class OrderNotificationService : NotificationListenerService() {
 
         if (filteredLines.isNotEmpty() && groupName.isNotEmpty()) {
             val logMessage = "群組: $groupName\n已過濾行: ${filteredLines.joinToString(" | ")}"
-            OrderRepository.sendLogToServer("FILTERED_NOISE", logMessage)
+            OrderRepository.sendLogToServer(WireLog.FILTERED_NOISE, logMessage)
         }
 
         return resultLines.joinToString("\n")
@@ -1308,7 +1407,7 @@ class OrderNotificationService : NotificationListenerService() {
     companion object {
         fun requestRebind(context: Context) {
             try {
-                NotificationListenerService.requestRebind(android.content.ComponentName(context, OrderNotificationService::class.java))
+                NotificationListenerService.requestRebind(android.content.ComponentName(context, A1::class.java))
             } catch (e: Exception) {}
         }
     }

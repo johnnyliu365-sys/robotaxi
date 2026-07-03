@@ -1,0 +1,7 @@
+tunnel: robotaxi-api-a
+credentials-file: /etc/cloudflared/<robotaxi-api-a-tunnel-id>.json
+
+ingress:
+  - hostname: api.rtx-helper.uk
+    service: http://robotaxi-api:5000
+  - service: http_status:404

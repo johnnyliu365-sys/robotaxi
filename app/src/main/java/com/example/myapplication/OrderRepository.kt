@@ -19,6 +19,7 @@ import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.net.URI
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.*
@@ -28,7 +29,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-data class CapturedOrder(
+class CapturedOrder(
     val id: String,
     val groupName: String,
     val dispatcher: String,
@@ -50,7 +51,55 @@ data class CapturedOrder(
     val ingestSequence: Long = 0L,
     val dropoffLat: Double? = null,
     val dropoffLng: Double? = null
-)
+) {
+    fun copy(
+        id: String = this.id,
+        groupName: String = this.groupName,
+        dispatcher: String = this.dispatcher,
+        fullContent: String = this.fullContent,
+        roadName: String = this.roadName,
+        destination: String = this.destination,
+        remarks: String = this.remarks,
+        orderTime: String = this.orderTime,
+        isTagMessage: Boolean = this.isTagMessage,
+        timestamp: Long = this.timestamp,
+        pendingIntent: PendingIntent? = this.pendingIntent,
+        lat: Double? = this.lat,
+        lng: Double? = this.lng,
+        parserFailureReason: String? = this.parserFailureReason,
+        isLikelyTruncated: Boolean = this.isLikelyTruncated,
+        canAutoReply: Boolean = this.canAutoReply,
+        pickupNavigationTarget: String = this.pickupNavigationTarget,
+        suppressPickupGeocode: Boolean = this.suppressPickupGeocode,
+        ingestSequence: Long = this.ingestSequence,
+        dropoffLat: Double? = this.dropoffLat,
+        dropoffLng: Double? = this.dropoffLng
+    ): CapturedOrder {
+        return CapturedOrder(
+            id = id,
+            groupName = groupName,
+            dispatcher = dispatcher,
+            fullContent = fullContent,
+            roadName = roadName,
+            destination = destination,
+            remarks = remarks,
+            orderTime = orderTime,
+            isTagMessage = isTagMessage,
+            timestamp = timestamp,
+            pendingIntent = pendingIntent,
+            lat = lat,
+            lng = lng,
+            parserFailureReason = parserFailureReason,
+            isLikelyTruncated = isLikelyTruncated,
+            canAutoReply = canAutoReply,
+            pickupNavigationTarget = pickupNavigationTarget,
+            suppressPickupGeocode = suppressPickupGeocode,
+            ingestSequence = ingestSequence,
+            dropoffLat = dropoffLat,
+            dropoffLng = dropoffLng
+        )
+    }
+}
 
 data class DynamicTag(val pattern: String, val type: String)
 
@@ -63,12 +112,46 @@ data class RuntimeOrderState(
     val auditTimestampMs: Long = 0L
 )
 
+data class BackendOrderDecision(
+    val isOrder: Boolean,
+    val pickup: String = "",
+    val dropoff: String = "",
+    val remarks: String = "",
+    val orderTime: String = "",
+    val orderTimeType: String = "unknown",
+    val confidence: Double = 0.0,
+    val canAutoReply: Boolean = false,
+    val likelyTruncated: Boolean = false,
+    val riskFlags: List<String> = emptyList(),
+    val matchedRules: List<String> = emptyList(),
+    val failureReason: String = "",
+    val orderType: String = "unknown"
+)
+
+data class BackendNotificationDecisionResult(
+    val status: String,
+    val source: String = "backend",
+    val parserVersion: String = "",
+    val decisionId: String = "",
+    val orders: List<BackendOrderDecision> = emptyList(),
+    val errorMessage: String = ""
+)
+
+data class TaggedMentionMessage(
+    val id: String,
+    val groupName: String,
+    val dispatcher: String,
+    val message: String,
+    val rawText: String,
+    val timestamp: Long
+)
+
 enum class TrackingMode {
     STATIONARY, CLICKED, MOVING
 }
 
 enum class OrderDisplayMode {
-    ALL, HOMECOMING, NEARBY, FAT_ORDER
+    A, H, N, F
 }
 
 enum class UiDisplaySize {
@@ -76,6 +159,10 @@ enum class UiDisplaySize {
 }
 
 object OrderRepository {
+    const val READY_REPLY_TEXT = "\u6e96"
+    const val LATE_5_REPLY_TEXT = "\u665a5"
+    const val LATE_10_REPLY_TEXT = "\u665a10"
+
     private data class AttemptRecord(
         val attemptId: String,
         val orderId: String,
@@ -106,16 +193,20 @@ object OrderRepository {
     private val etaClient = client.newBuilder()
         .callTimeout(4, TimeUnit.SECONDS)
         .build()
+    private val decisionClient = client.newBuilder()
+        .callTimeout(1800, TimeUnit.MILLISECONDS)
+        .build()
     private val diagnosticScope = CoroutineScope(Dispatchers.IO)
 
-    private val BASE_URL = BuildConfig.ROBOTAXI_API_BASE_URL.trim().trimEnd('/')
+    private val BASE_URL = SecurityPolicy.buildString(BuildConfig.ROBOTAXI_API_BASE_URL_X).trim().trimEnd('/')
     private val SERVER_URL = "$BASE_URL/update_location"
     private val SUBMIT_ORDER_URL = "$BASE_URL/submit_order"
     private val LOG_URL = "$BASE_URL/log"
-    private val FILTERS_URL = "$BASE_URL/get_filters"
+    private val FILTERS_URL = "$BASE_URL/a/f"
     private val TAGS_URL = "$BASE_URL/get_tags"
     private val REGISTER_DEVICE_URL = "$BASE_URL/register_device"
     private val CLIENT_CONFIG_URL = "$BASE_URL/client_config"
+    private val NOTIFICATION_RESOLVE_URL = "$BASE_URL/notification/resolve"
     private val LOCAL_GEOCODE_URL = "$BASE_URL/api/geocode"
     private val CACHE_GEOCODE_URL = "$BASE_URL/api/cache_geocode"
     private val RUNTIME_ORDER_STATES_URL = "$BASE_URL/runtime/order_states"
@@ -124,6 +215,7 @@ object OrderRepository {
     val runtimeOrderStates = mutableStateMapOf<String, RuntimeOrderState>()
     val nearbyEtaMinutesByOrderId = mutableStateMapOf<String, Int>()
     val failedParsings = mutableStateListOf<String>() 
+    val taggedMentionMessages = mutableStateListOf<TaggedMentionMessage>()
     
     var isMonitoringActive by mutableStateOf(true) 
     var nearbyFilterStatus by mutableStateOf("附近：尚未計算 ETA")
@@ -131,7 +223,7 @@ object OrderRepository {
     var isDebugMode by mutableStateOf(false)
     var isHomecomingMode by mutableStateOf(false)
     var homecomingKeywords by mutableStateOf("")
-    var orderDisplayMode by mutableStateOf(OrderDisplayMode.ALL)
+    var orderDisplayMode by mutableStateOf(OrderDisplayMode.A)
     var uiDisplaySize by mutableStateOf(UiDisplaySize.STANDARD)
     var nearbyShowsReservationOrders by mutableStateOf(true)
 
@@ -161,12 +253,17 @@ object OrderRepository {
     private val nearbyEtaRequestedAtByOrderId = mutableMapOf<String, Long>()
     private val fatGeocodeRequestedAtByOrderId = mutableMapOf<String, Long>()
     private val homecomingGeocodeRequestedAtByOrderId = mutableMapOf<String, Long>()
+    private var nearbyLastOriginLat: Double? = null
+    private var nearbyLastOriginLng: Double? = null
+    private var nearbyLastRefreshAtMs: Long = 0L
 
     const val ETA_DECISION_TIMEOUT_MS = 5_000L
-    const val FAT_ORDER_BIRD_DISTANCE_KM = 14.0
-    private const val FAT_ORDER_DISTRICT_ONLY_BIRD_DISTANCE_KM = 15.0
-    const val NEARBY_ORDER_MAX_MINUTES = 15
-    const val NEARBY_ORDER_PEAK_MAX_MINUTES = 20
+    const val D1 = 14.0
+    private const val D2 = 15.0
+    const val T1 = 15
+    const val T2 = 20
+    private const val NEARBY_REFRESH_INTERVAL_MS = 60_000L
+    private const val NEARBY_REFRESH_MOVE_KM = 0.5
 
     var authCode by mutableStateOf("")
     var deviceUid by mutableStateOf("")
@@ -186,11 +283,16 @@ object OrderRepository {
     var serverObserveOnly by mutableStateOf(true)
         private set
     private var serverPremiumEnabled by mutableStateOf(false)
+    private var appPackageName: String = ""
+    private var appCertSha256: String = ""
+    private var appIntegrityStatus: String = "UNKNOWN"
+    private var serverSecurityPolicyVersion: Int = 0
+    private var serverAppIntegrityEnforced: Boolean = false
     var hasAcceptedPilotConsent by mutableStateOf(false)
     var pilotConsentAcceptedAt by mutableStateOf("")
     var currentTrackingMode by mutableStateOf(TrackingMode.STATIONARY)
     private var lastClientConfigSuccessAt by mutableStateOf(0L)
-    var clientConfigStatusText by mutableStateOf("AUTH_NOT_REFRESHED")
+    var clientConfigStatusText by mutableStateOf(S_AUTH_NOT_REFRESHED)
     @Volatile private var lastClientConfigRequestAt = 0L
     @Volatile private var clientConfigRequestInFlight = false
     @Volatile private var lastRuntimeStateRequestAt = 0L
@@ -199,6 +301,19 @@ object OrderRepository {
     private const val CLIENT_CONFIG_REFRESH_INTERVAL_MS = 30_000L
     private const val CLIENT_CONFIG_PERMISSION_TTL_MS = 600_000L
     private const val RUNTIME_STATE_REFRESH_INTERVAL_MS = 15_000L
+    private const val S_AUTH_NOT_REFRESHED = "A00"
+    private const val S_AUTH_API_BASE_URL_MISSING = "A01"
+    private const val S_AUTH_RELEASE_PRIVATE_BACKEND_BLOCKED = "A02"
+    private const val S_AUTH_OK_AUTO = "A03"
+    private const val S_AUTH_OK_DISABLED = "A04"
+    private const val S_AUTH_OK_OBSERVE_ONLY = "A05"
+    private const val S_AUTH_OK = "A06"
+    private const val S_AUTH_LOCAL_ID_NOT_READY = "A07"
+    private const val S_AUTH_REFRESHING = "A08"
+    private const val S_AUTH_FAIL_NETWORK = "A09"
+    private const val S_AUTH_DENIED_HTTP = "A10"
+    private const val S_AUTH_FAIL_HTTP = "A11"
+    private const val S_AUTH_LOCAL_ID_INVALID = "A12"
     private val RUNTIME_INVALID_ORDER_STATES = setOf(
         "EXPIRED",
         "DISAPPEARED",
@@ -245,7 +360,33 @@ object OrderRepository {
 
     fun authSummaryText(): String {
         val permission = if (isAutomaticSendingAllowed()) "允許" else automationHoldReason()
-        return "後台：$permission / $clientConfigStatusText"
+        if (!BuildConfig.DEBUG) {
+            return if (isAutomaticSendingAllowed()) "後台：已授權" else "後台：未授權"
+        }
+        return "後台：$permission / ${authStatusDebugLabel(clientConfigStatusText)}"
+    }
+
+    private fun authStatusDebugLabel(status: String): String {
+        if (!BuildConfig.DEBUG) return ""
+        val code = status.substringBefore(":")
+        val suffix = status.substringAfter(":", "")
+        val label = when (code) {
+            S_AUTH_NOT_REFRESHED -> "AUTH_NOT_REFRESHED"
+            S_AUTH_API_BASE_URL_MISSING -> "AUTH_API_BASE_URL_MISSING"
+            S_AUTH_RELEASE_PRIVATE_BACKEND_BLOCKED -> "AUTH_RELEASE_PRIVATE_BACKEND_BLOCKED"
+            S_AUTH_OK_AUTO -> listOf("AUTH", "OK", "AUTO").joinToString("_")
+            S_AUTH_OK_DISABLED -> "AUTH_OK_DISABLED"
+            S_AUTH_OK_OBSERVE_ONLY -> "AUTH_OK_OBSERVE_ONLY"
+            S_AUTH_OK -> "AUTH_OK"
+            S_AUTH_LOCAL_ID_NOT_READY -> "AUTH_LOCAL_ID_NOT_READY"
+            S_AUTH_REFRESHING -> "AUTH_REFRESHING"
+            S_AUTH_FAIL_NETWORK -> "AUTH_FAIL_NETWORK"
+            S_AUTH_DENIED_HTTP -> "AUTH_DENIED_HTTP"
+            S_AUTH_FAIL_HTTP -> "AUTH_FAIL_HTTP"
+            S_AUTH_LOCAL_ID_INVALID -> "AUTH_LOCAL_ID_INVALID"
+            else -> code
+        }
+        return if (suffix.isBlank()) label else "$label:$suffix"
     }
 
     fun updateGoogleMapsApiKey(context: Context, value: String) {
@@ -259,11 +400,11 @@ object OrderRepository {
     }
 
     fun setOrderDisplayMode(context: Context, mode: OrderDisplayMode) {
-        if ((mode == OrderDisplayMode.NEARBY || mode == OrderDisplayMode.FAT_ORDER) && !isPremiumFeatureEnabled()) {
+        if ((mode == OrderDisplayMode.N || mode == OrderDisplayMode.F) && !isPremiumFeatureEnabled()) {
             return
         }
         orderDisplayMode = mode
-        isHomecomingMode = mode == OrderDisplayMode.HOMECOMING
+        isHomecomingMode = mode == OrderDisplayMode.H
         saveSettings(context)
     }
 
@@ -431,7 +572,7 @@ object OrderRepository {
     }
 
     private fun emitAttemptRecord(event: String, record: AttemptRecord) {
-        sendLogToServer("ATTEMPT_RECORD", buildAttemptRecordLog(event, record))
+        sendLogToServer(WireLog.ATTEMPT_RECORD, buildAttemptRecordLog(event, record))
     }
 
     fun recordGridShown(order: CapturedOrder, gridShownAt: Long = System.currentTimeMillis()) {
@@ -452,6 +593,144 @@ object OrderRepository {
             }
         }
         emitAttemptRecord("user_clicked", record)
+    }
+
+    fun buildClaimPayloadBase(order: CapturedOrder): String {
+        val pickup = claimPickupKeyword(order.roadName)
+        val dropoff = claimDropoffKeyword(order.destination)
+        return listOf(pickup, dropoff)
+            .filter { it.isNotBlank() }
+            .joinToString("")
+            .ifBlank { claimPickupKeyword(order.fullContent) }
+            .ifBlank { order.roadName.trim().take(32) }
+            .take(32)
+    }
+
+    fun shouldRequestEtaForClaim(order: CapturedOrder, selectedReply: String): Boolean {
+        if (order.isTagMessage || order.isLikelyTruncated) return false
+        if (!hasReliablePickupTarget(order)) return false
+        return true
+    }
+
+    fun decideClaimEtaText(
+        order: CapturedOrder,
+        selectedFallback: String,
+        etaMinutes: Int,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val fallback = selectedFallback.trim().ifBlank { READY_REPLY_TEXT }
+        if (etaMinutes < 0) return fallback
+
+        val reservationAt = if (isReservationOrder(order)) {
+            extractReservationAtMillis(order, nowMillis)
+        } else {
+            null
+        }
+        if (reservationAt != null) {
+            val arrivalAt = nowMillis + etaMinutes * 60_000L
+            val lateMs = arrivalAt - reservationAt
+            return when {
+                lateMs <= 0L -> READY_REPLY_TEXT
+                lateMs <= 5 * 60_000L -> LATE_5_REPLY_TEXT
+                lateMs <= 10 * 60_000L -> LATE_10_REPLY_TEXT
+                else -> etaMinutesToReplyText(etaMinutes)
+            }
+        }
+
+        return etaMinutesToReplyText(etaMinutes)
+    }
+
+    internal fun claimPickupKeyword(raw: String): String {
+        val text = cleanClaimKeywordSource(raw)
+        return extractRoadKeyword(text)
+            ?: extractLandmarkKeyword(text)
+            ?: ""
+    }
+
+    internal fun claimDropoffKeyword(raw: String): String {
+        val text = cleanClaimKeywordSource(raw)
+        return extractDistrictKeyword(text)
+            ?: extractRoadKeyword(text)
+            ?: extractLandmarkKeyword(text)
+            ?: ""
+    }
+
+    private fun etaMinutesToReplyText(etaMinutes: Int): String {
+        return if (etaMinutes <= 0) READY_REPLY_TEXT else etaMinutes.toString()
+    }
+
+    private fun cleanClaimKeywordSource(raw: String): String {
+        return raw
+            .replace(Regex("\\[[PD]_TAG\\]"), " ")
+            .replace(Regex("(上車地點|下車地點|上車|下車|目地|目的地|地址|時間|人數|備註|備注|Line名字|LINE名字)[：:：●\\s]*"), " ")
+            .replace(Regex("[^\\p{IsHan}A-Za-z0-9/\\-一二三四五六七八九十段路街大道巷弄號區市鎮鄉站港園院店社區大樓中心]"), " ")
+            .replace(Regex("\\s+"), "")
+    }
+
+    private fun extractDistrictKeyword(text: String): String? {
+        val districtSuffix = text.indexOfAny(charArrayOf('區', '鎮', '鄉'))
+        if (districtSuffix >= 0) {
+            val beforeSuffix = text.substring(0, districtSuffix)
+            val cityBoundary = maxOf(beforeSuffix.lastIndexOf('市'), beforeSuffix.lastIndexOf('縣'))
+            val candidate = beforeSuffix.substring(cityBoundary + 1).takeLast(4)
+            if (countHanChars(candidate) >= 2) return firstHanChars(candidate, 2)
+        }
+        val city = Regex("([\\p{IsHan}]{2,4}市)").find(text)?.groupValues?.getOrNull(1)
+        return city
+            ?.removeSuffix("市")
+            ?.let { firstHanChars(it, 2) }
+            ?.takeIf { !isGenericDistrictPrefix("${it}市") && countHanChars(it) >= 2 }
+    }
+
+    private fun extractRoadKeyword(text: String): String? {
+        val roadText = text
+            .replace(Regex("^\\d{3,5}"), "")
+            .replace(Regex("^[\\p{IsHan}]{2,4}[市縣][\\p{IsHan}]{2,4}[區鎮鄉]"), "")
+            .replace(Regex("^[\\p{IsHan}]{2,4}[區鎮鄉]"), "")
+        val road = Regex("([\\p{IsHan}]{2,8}(?:大道|路|街)(?:[一二三四五六七八九十0-9]+段)?)")
+            .find(roadText)
+            ?.groupValues
+            ?.getOrNull(1)
+        return road
+            ?.takeIf { countHanChars(it) >= 2 }
+            ?.let { compactRoadKeyword(it) }
+    }
+
+    private fun extractLandmarkKeyword(text: String): String? {
+        val upper = text.uppercase()
+        listOf("ATT", "SOGO", "KTV").firstOrNull { upper.contains(it) }?.let { return it }
+        listOf("車站", "高鐵", "機場").firstOrNull { text.contains(it) }?.let { return it }
+        return Regex("[\\p{IsHan}]{2,12}")
+            .findAll(text)
+            .map { it.value }
+            .firstOrNull { candidate ->
+                countHanChars(candidate) >= 2 &&
+                    candidate !in setOf("上車", "下車", "目地", "目的", "時間", "人數", "備註", "備注", "現在", "今天", "預約")
+            }
+            ?.let { firstHanChars(it, 2) }
+    }
+
+    private fun compactRoadKeyword(raw: String): String {
+        val stem = raw
+            .replace(Regex("(大道|路|街).*$"), "")
+            .filter { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+        if (stem.length < 2) return stem
+        val useThree = stem.length >= 3 && stem[2] in setOf('東', '西', '南', '北', '中')
+        return stem.take(if (useThree) 3 else 2)
+    }
+
+    private fun firstHanChars(raw: String, count: Int): String {
+        return raw
+            .filter { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
+            .take(count)
+    }
+
+    private fun isGenericDistrictPrefix(value: String): Boolean {
+        return value in setOf("台北市", "臺北市", "新北市", "桃園市", "基隆市", "台中市", "臺中市", "台南市", "臺南市", "高雄市")
+    }
+
+    private fun countHanChars(value: String): Int {
+        return value.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
     }
 
     fun recordAutomationTiming(
@@ -475,7 +754,7 @@ object OrderRepository {
                 "detail=${detail.replace("\n", " ").replace("\r", " ").take(180)}"
             ).joinToString("; ")
         }
-        sendLogToServer("AUTOMATION_TIMING", message)
+        sendLogToServer(WireLog.AUTOMATION_TIMING, message)
     }
 
     fun recordAttemptSendResult(orderId: String, sendResult: String, holdReason: String = "") {
@@ -534,7 +813,7 @@ object OrderRepository {
                 }
             }
             emitAttemptRecord("eta_ready", record)
-            sendLogToServer("ETA_DECISION", "order_id=${orderId.take(80)}; source=api; result=$etaText")
+            sendLogToServer(WireLog.ETA_DECISION, "order_id=${orderId.take(80)}; source=api; result=$etaText")
         }
         return accepted
     }
@@ -560,7 +839,7 @@ object OrderRepository {
             }
             emitAttemptRecord("eta_ready", record)
             sendLogToServer(
-                "ETA_DECISION",
+                WireLog.ETA_DECISION,
                 "order_id=${orderId.take(80)}; source=fallback; fallback=$fallback; reason=${reason.take(100)}"
             )
         }
@@ -597,10 +876,21 @@ object OrderRepository {
         return deviceUid
     }
 
+    private fun refreshClientIntegrity(context: Context) {
+        val snapshot = SecurityPolicy.snapshot(context)
+        appPackageName = snapshot.packageName
+        appCertSha256 = snapshot.certSha256
+        appIntegrityStatus = snapshot.status
+        if (BuildConfig.BUILD_TYPE == "release" && snapshot.status != "OK") {
+            Log.w("AUTH_LOG", "client integrity warning: ${snapshot.status}")
+        }
+    }
+
     fun bindDeviceIdentity(context: Context) {
         authCode = sanitizeAuthCode(authCode)
         googleMapsApiKey = sanitizeGoogleMapsApiKey(googleMapsApiKey)
         ensureDeviceUid(context)
+        refreshClientIntegrity(context)
         isClientIdentityReady = authCode.trim().matches(Regex("[A-Z0-9]{4,32}")) &&
             deviceUid.matches(Regex("[A-Za-z0-9]{4,128}"))
         registerDevice()
@@ -611,6 +901,7 @@ object OrderRepository {
         authCode = sanitizeAuthCode(authCode)
         googleMapsApiKey = sanitizeGoogleMapsApiKey(googleMapsApiKey)
         ensureDeviceUid(context)
+        refreshClientIntegrity(context)
 
         val tokenValid = authCode.trim().matches(Regex("[A-Z0-9]{4,32}"))
         val uidValid = deviceUid.matches(Regex("[A-Za-z0-9]{4,128}"))
@@ -623,10 +914,11 @@ object OrderRepository {
             addClientIdentity(this)
             addAppMetadata(this)
         }
-        val body = json.toString().toRequestBody("application/json".toMediaType())
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
 
         return try {
-            val response = client.newCall(authedRequestBuilder(REGISTER_DEVICE_URL).post(body).build()).execute()
+            val response = client.newCall(authedRequestBuilder(REGISTER_DEVICE_URL, "POST", bodyText).post(body).build()).execute()
             response.use {
                 val responseBody = it.body?.string() ?: ""
                 if (!it.isSuccessful) {
@@ -663,11 +955,11 @@ object OrderRepository {
 
     private fun isBackendEndpointAllowed(): Boolean {
         if (!BASE_URL.startsWith("https://") && !BASE_URL.startsWith("http://")) {
-            clientConfigStatusText = "AUTH_API_BASE_URL_MISSING"
+            clientConfigStatusText = S_AUTH_API_BASE_URL_MISSING
             return false
         }
         if (BuildConfig.BUILD_TYPE == "release" && BASE_URL.contains("://100.")) {
-            clientConfigStatusText = "AUTH_RELEASE_PRIVATE_BACKEND_BLOCKED"
+            clientConfigStatusText = S_AUTH_RELEASE_PRIVATE_BACKEND_BLOCKED
             return false
         }
         return true
@@ -677,9 +969,25 @@ object OrderRepository {
         json.put("app_version", BuildConfig.VERSION_NAME)
         json.put("app_version_code", BuildConfig.VERSION_CODE)
         json.put("app_build_type", BuildConfig.BUILD_TYPE)
+        json.put("app_package", appPackageName)
+        json.put("app_cert_sha256", appCertSha256)
+        json.put("app_integrity_status", appIntegrityStatus)
     }
 
-    private fun authedRequestBuilder(url: String): Request.Builder {
+    private fun authedRequestBuilder(url: String, method: String = "GET", bodyText: String = ""): Request.Builder {
+        val timestampMs = System.currentTimeMillis().toString()
+        val nonce = UUID.randomUUID().toString().replace("-", "")
+        val bodyHash = SecurityPolicy.sha256Hex(bodyText.toByteArray(Charsets.UTF_8))
+        val signature = SecurityPolicy.requestSignature(
+            authCode = authCode,
+            deviceUid = deviceUid,
+            appCertSha256 = appCertSha256,
+            method = method,
+            pathAndQuery = requestPathAndQuery(url),
+            timestampMs = timestampMs,
+            nonce = nonce,
+            bodyHash = bodyHash
+        )
         return Request.Builder()
             .url(url)
             .addHeader("X-Auth-Code", authCode.trim())
@@ -687,6 +995,22 @@ object OrderRepository {
             .addHeader("X-App-Version", BuildConfig.VERSION_NAME)
             .addHeader("X-App-Version-Code", BuildConfig.VERSION_CODE.toString())
             .addHeader("X-App-Build-Type", BuildConfig.BUILD_TYPE)
+            .addHeader("X-App-Package", appPackageName)
+            .addHeader("X-App-Cert-Sha256", appCertSha256)
+            .addHeader("X-App-Integrity-Status", appIntegrityStatus)
+            .addHeader("X-Req-Ts", timestampMs)
+            .addHeader("X-Req-Nonce", nonce)
+            .addHeader("X-Req-Body-Sha256", bodyHash)
+            .addHeader("X-Req-Signature", signature)
+    }
+
+    private fun requestPathAndQuery(url: String): String {
+        return runCatching {
+            val uri = URI(url)
+            val path = uri.rawPath?.takeIf { it.isNotBlank() } ?: "/"
+            val query = uri.rawQuery
+            if (query.isNullOrBlank()) path else "$path?$query"
+        }.getOrDefault("/")
     }
 
     fun registerDevice() {
@@ -698,8 +1022,9 @@ object OrderRepository {
             addClientIdentity(this)
             addAppMetadata(this)
         }
-        val body = json.toString().toRequestBody("application/json".toMediaType())
-        client.newCall(authedRequestBuilder(REGISTER_DEVICE_URL).post(body).build()).enqueue(object : okhttp3.Callback {
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
+        client.newCall(authedRequestBuilder(REGISTER_DEVICE_URL, "POST", bodyText).post(body).build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 Log.e("AUTH_LOG", "裝置綁定失敗: ${e.message}")
             }
@@ -731,13 +1056,15 @@ object OrderRepository {
             serverAutomationEnabled = json.optBoolean("automation_enabled", false)
             serverObserveOnly = json.optBoolean("observe_only", true)
             serverPremiumEnabled = json.optBoolean("premium_enabled", false)
+            serverSecurityPolicyVersion = json.optInt("security_policy_version", 0)
+            serverAppIntegrityEnforced = json.optBoolean("app_integrity_enforced", false)
             clientConfigRequestInFlight = false
             lastClientConfigSuccessAt = System.currentTimeMillis()
             clientConfigStatusText = when {
-                serverAutomationEnabled && !serverObserveOnly -> "AUTH_OK_AUTO"
-                !serverAutomationEnabled -> "AUTH_OK_DISABLED"
-                serverObserveOnly -> "AUTH_OK_OBSERVE_ONLY"
-                else -> "AUTH_OK"
+                serverAutomationEnabled && !serverObserveOnly -> S_AUTH_OK_AUTO
+                !serverAutomationEnabled -> S_AUTH_OK_DISABLED
+                serverObserveOnly -> S_AUTH_OK_OBSERVE_ONLY
+                else -> S_AUTH_OK
             }
             if (serverMapsApiKey.isNotBlank()) {
                 Log.d("AUTH_LOG", "已載入後端 ETA API Key: $serverMapsApiKeySource")
@@ -749,20 +1076,20 @@ object OrderRepository {
 
     fun fetchClientConfig() {
         if (!canUseServer()) {
-            clientConfigStatusText = "AUTH_LOCAL_ID_NOT_READY"
+            clientConfigStatusText = S_AUTH_LOCAL_ID_NOT_READY
             return
         }
         if (clientConfigRequestInFlight) {
-            clientConfigStatusText = "AUTH_REFRESHING"
+            clientConfigStatusText = S_AUTH_REFRESHING
             return
         }
         clientConfigRequestInFlight = true
-        clientConfigStatusText = "AUTH_REFRESHING"
+        clientConfigStatusText = S_AUTH_REFRESHING
         lastClientConfigRequestAt = System.currentTimeMillis()
         client.newCall(authedRequestBuilder(CLIENT_CONFIG_URL).get().build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 clientConfigRequestInFlight = false
-                clientConfigStatusText = "AUTH_FAIL_NETWORK:${e.message?.take(80).orEmpty()}"
+                clientConfigStatusText = "$S_AUTH_FAIL_NETWORK:${e.message?.take(80).orEmpty()}"
                 Log.e("AUTH_LOG", "後端設定讀取失敗: ${e.message}")
             }
 
@@ -774,9 +1101,9 @@ object OrderRepository {
                             serverAutomationEnabled = false
                             serverObserveOnly = true
                             lastClientConfigSuccessAt = 0L
-                            clientConfigStatusText = "AUTH_DENIED_HTTP_${it.code}"
+                            clientConfigStatusText = "$S_AUTH_DENIED_HTTP:${it.code}"
                         } else {
-                            clientConfigStatusText = "AUTH_FAIL_HTTP_${it.code}"
+                            clientConfigStatusText = "$S_AUTH_FAIL_HTTP:${it.code}"
                         }
                         Log.e("AUTH_LOG", "後端設定被拒: HTTP ${it.code}")
                         return
@@ -794,7 +1121,7 @@ object OrderRepository {
             deviceUid.matches(Regex("[A-Za-z0-9]{4,128}"))
         saveSettings(context)
         if (!isClientIdentityReady) {
-            clientConfigStatusText = "AUTH_LOCAL_ID_INVALID"
+            clientConfigStatusText = S_AUTH_LOCAL_ID_INVALID
             return
         }
         clientConfigRequestInFlight = false
@@ -874,10 +1201,10 @@ object OrderRepository {
 
     private fun removeRuntimeInvalidatedOrders() {
         if (orders.isEmpty()) return
-        val processingOrderId = OrderAccessibilityService.currentProcessingOrderId
+        val processingOrderId = A2.currentProcessingOrderId
         val before = orders.size
         orders.removeAll { order ->
-            if (order.id == processingOrderId && OrderAccessibilityService.isTaskPending) {
+            if (order.id == processingOrderId && A2.isTaskPending) {
                 return@removeAll false
             }
             val state = runtimeOrderStates[order.id]?.state ?: return@removeAll false
@@ -1151,7 +1478,7 @@ object OrderRepository {
 
     fun getEstimatedMinutes(lat: Double, lng: Double, dest: String): Int {
         if (lat == 0.0) {
-            sendLogToServer("ETA_FAIL", "origin_location_invalid")
+            sendLogToServer(WireLog.ETA_FAIL, "origin_location_invalid")
             return -1
         }
         if (googleMapsApiKey.trim().isBlank() && serverMapsApiKey.isBlank()) {
@@ -1159,7 +1486,7 @@ object OrderRepository {
         }
         val mapsKey = effectiveGoogleMapsApiKey()
         if (mapsKey.isEmpty()) {
-            sendLogToServer("ETA_FAIL", "google_maps_api_key_empty")
+            sendLogToServer(WireLog.ETA_FAIL, WireLog.err(WireLog.E_MAPS_KEY_EMPTY))
             return -1
         }
         try {
@@ -1181,7 +1508,7 @@ object OrderRepository {
                     diagnosticScope.launch {
                         val trace = traceEtaDestination(dest, mapsKey)
                         sendLogToServer(
-                            "ETA_OK",
+                            WireLog.ETA_OK,
                             "origin=$lat,$lng; dest_query=${dest.take(100)}; " +
                                 "dm_origin=${originAddress.take(140)}; dm_dest=${destinationAddress.take(140)}; " +
                                 "geocode_status=${trace.status}; geocode_address=${trace.formattedAddress.take(140)}; " +
@@ -1192,14 +1519,14 @@ object OrderRepository {
                     }
                     return resultMins
                 }
-                sendLogToServer("ETA_FAIL", "element_status=$elementStatus; dest=$dest")
+                sendLogToServer(WireLog.ETA_FAIL, "element_status=$elementStatus; dest=$dest")
                 return -1
             }
             val errorMessage = json.optString("error_message", "").take(180)
-            sendLogToServer("ETA_FAIL", "api_status=$apiStatus; error=$errorMessage; dest=$dest")
+            sendLogToServer(WireLog.ETA_FAIL, "api_status=$apiStatus; error=$errorMessage; dest=$dest")
             return -1
         } catch (e: Exception) {
-            sendLogToServer("ETA_FAIL", "exception=${e.javaClass.simpleName}: ${e.message?.take(180).orEmpty()}; dest=$dest")
+            sendLogToServer(WireLog.ETA_FAIL, "exception=${e.javaClass.simpleName}: ${e.message?.take(180).orEmpty()}; dest=$dest")
             return -1
         }
     }
@@ -1260,8 +1587,9 @@ object OrderRepository {
             put("lng", lng)
             put("source", source)
         }
-        val body = json.toString().toRequestBody("application/json".toMediaType())
-        client.newCall(authedRequestBuilder(CACHE_GEOCODE_URL).post(body).build()).enqueue(object : okhttp3.Callback {
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
+        client.newCall(authedRequestBuilder(CACHE_GEOCODE_URL, "POST", bodyText).post(body).build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 Log.d("API_LOG", "Remote cache seed unavailable: ${e.message}")
             }
@@ -1270,7 +1598,7 @@ object OrderRepository {
                 response.use {
                     if (it.isSuccessful) {
                         sendLogToServer(
-                            "REMOTE_GEOCODE_CACHE_SEEDED",
+                            WireLog.REMOTE_GEOCODE_CACHE_SEEDED,
                             "source=$source; address=${address.take(100)}; lat=$lat; lng=$lng"
                         )
                     }
@@ -1302,12 +1630,105 @@ object OrderRepository {
             put("message", message)
         }
         val mediaType = "application/json".toMediaType()
-        val correctBody = json.toString().toRequestBody(mediaType)
+        val bodyText = json.toString()
+        val correctBody = bodyText.toRequestBody(mediaType)
         
-        client.newCall(authedRequestBuilder(LOG_URL).post(correctBody).build()).enqueue(object : okhttp3.Callback {
+        client.newCall(authedRequestBuilder(LOG_URL, "POST", bodyText).post(correctBody).build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { response.close() }
         })
+    }
+
+    fun resolveNotificationDecision(
+        rawText: String,
+        groupName: String,
+        dispatcher: String,
+        receivedAt: Long,
+        ingestSequence: Long,
+        callback: (BackendNotificationDecisionResult?) -> Unit
+    ) {
+        if (!canUseServer()) {
+            callback(null)
+            return
+        }
+        val json = JSONObject().apply {
+            addClientIdentity(this)
+            addAppMetadata(this)
+            put("raw_text", rawText)
+            put("group_name", groupName)
+            put("dispatcher", dispatcher)
+            put("received_at_ms", receivedAt)
+            put("ingest_sequence", ingestSequence)
+        }
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
+        decisionClient.newCall(
+            authedRequestBuilder(NOTIFICATION_RESOLVE_URL, "POST", bodyText).post(body).build()
+        ).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                Log.w("API_LOG", "notification resolve failed: ${e.message}")
+                callback(null)
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                    val bodyString = it.body?.string().orEmpty()
+                    if (!it.isSuccessful) {
+                        Log.w("API_LOG", "notification resolve HTTP ${it.code}: ${bodyString.take(120)}")
+                        callback(null)
+                        return
+                    }
+                    callback(parseBackendNotificationDecision(bodyString))
+                }
+            }
+        })
+    }
+
+    private fun parseBackendNotificationDecision(body: String): BackendNotificationDecisionResult? {
+        return try {
+            val json = JSONObject(body)
+            val ordersJson = json.optJSONArray("orders") ?: JSONArray()
+            val orders = mutableListOf<BackendOrderDecision>()
+            for (i in 0 until ordersJson.length()) {
+                val item = ordersJson.optJSONObject(i) ?: continue
+                orders += BackendOrderDecision(
+                    isOrder = item.optBoolean("is_order", false),
+                    pickup = item.optString("pickup", ""),
+                    dropoff = item.optString("dropoff", ""),
+                    remarks = item.optString("remarks", ""),
+                    orderTime = item.optString("order_time", ""),
+                    orderTimeType = item.optString("order_time_type", "unknown"),
+                    confidence = item.optDouble("confidence", 0.0),
+                    canAutoReply = item.optBoolean("can_auto_reply", false),
+                    likelyTruncated = item.optBoolean("likely_truncated", false),
+                    riskFlags = jsonArrayToStringList(item.optJSONArray("risk_flags")),
+                    matchedRules = jsonArrayToStringList(item.optJSONArray("matched_rules")),
+                    failureReason = item.optString("failure_reason", ""),
+                    orderType = item.optString("order_type", "unknown")
+                )
+            }
+            BackendNotificationDecisionResult(
+                status = json.optString("status", ""),
+                source = json.optString("source", "backend"),
+                parserVersion = json.optString("parser_version", ""),
+                decisionId = json.optString("decision_id", ""),
+                orders = orders,
+                errorMessage = json.optString("message", "")
+            )
+        } catch (e: Exception) {
+            Log.w("API_LOG", "notification resolve parse failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun jsonArrayToStringList(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until array.length()) {
+            val value = array.optString(i, "").trim()
+            if (value.isNotBlank()) out += value
+        }
+        return out
     }
 
     fun sendLocationToServer(
@@ -1350,8 +1771,9 @@ object OrderRepository {
             put("location_bearing", locationBearing)
             put("location_provider", locationProvider)
         }
-        val body = json.toString().toRequestBody("application/json".toMediaType())
-        client.newCall(authedRequestBuilder(SERVER_URL).post(body).build()).enqueue(object : okhttp3.Callback {
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
+        client.newCall(authedRequestBuilder(SERVER_URL, "POST", bodyText).post(body).build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {}
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { response.close() }
         })
@@ -1368,8 +1790,9 @@ object OrderRepository {
             put("lng", order.lng ?: 0.0) // [新增] 訂單發生時的實測經度
             put("timestamp", getCurrentTimestamp()) // [新增] 訂單客戶端時間戳
         }
-        val body = json.toString().toRequestBody("application/json".toMediaType())
-        client.newCall(authedRequestBuilder(SUBMIT_ORDER_URL).post(body).build()).enqueue(object : okhttp3.Callback {
+        val bodyText = json.toString()
+        val body = bodyText.toRequestBody("application/json".toMediaType())
+        client.newCall(authedRequestBuilder(SUBMIT_ORDER_URL, "POST", bodyText).post(body).build()).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 Log.e("API_LOG", "訂單傳送至 A 機失敗: ${e.message}")
             }
@@ -1447,7 +1870,7 @@ object OrderRepository {
                             pickupNavigationTarget = "$lat,$lng"
                         )
                         sendLogToServer(
-                            if (allowGoogle) "REMOTE_PICKUP_RESOLVED" else "LOCAL_PICKUP_RESOLVED",
+                            if (allowGoogle) WireLog.REMOTE_PICKUP_RESOLVED else WireLog.LOCAL_PICKUP_RESOLVED,
                             "order_id=${order.id.take(80)}; mode=${json.optString("mode")}; pickup=${order.roadName.take(100)}; lat=$lat; lng=$lng"
                         )
                     } catch (e: Exception) {
@@ -1496,7 +1919,7 @@ object OrderRepository {
                         if (current.dropoffLat != null && current.dropoffLng != null) return
                         orders[index] = current.copy(dropoffLat = lat, dropoffLng = lng)
                         sendLogToServer(
-                            if (allowGoogle) "REMOTE_DROPOFF_RESOLVED" else "LOCAL_DROPOFF_RESOLVED",
+                            if (allowGoogle) WireLog.REMOTE_DROPOFF_RESOLVED else WireLog.LOCAL_DROPOFF_RESOLVED,
                             "order_id=${order.id.take(80)}; mode=${json.optString("mode")}; dropoff=${order.destination.take(100)}; lat=$lat; lng=$lng"
                         )
                     } catch (e: Exception) {
@@ -1584,15 +2007,13 @@ object OrderRepository {
 
     fun matchesDisplayMode(order: CapturedOrder): Boolean {
         return when (orderDisplayMode) {
-            OrderDisplayMode.ALL -> true
-            OrderDisplayMode.HOMECOMING -> matchesHomecomingKeywords(order)
-            OrderDisplayMode.NEARBY -> {
+            OrderDisplayMode.A -> true
+            OrderDisplayMode.H -> matchesHomecomingKeywords(order)
+            OrderDisplayMode.N -> {
                 if (!isPremiumFeatureEnabled()) return false
-                if (isReservationOrder(order)) return nearbyShowsReservationOrders
-                val minutes = nearbyEtaMinutesByOrderId[order.id] ?: return false
-                minutes in 0..currentNearbyMaxMinutes()
+                isNearbyOrderVisible(order)
             }
-            OrderDisplayMode.FAT_ORDER -> {
+            OrderDisplayMode.F -> {
                 if (!isPremiumFeatureEnabled()) return false
                 fatOrderQualifies(order)
             }
@@ -1603,9 +2024,9 @@ object OrderRepository {
         if (!hasReliableFatOrderText(order)) return false
         val distanceKm = fatOrderBirdDistanceKm(order) ?: return false
         return if (isDistrictOnlyDropoff(order)) {
-            distanceKm > FAT_ORDER_DISTRICT_ONLY_BIRD_DISTANCE_KM
+            distanceKm > D2
         } else {
-            distanceKm >= FAT_ORDER_BIRD_DISTANCE_KM
+            distanceKm >= D1
         }
     }
 
@@ -1726,7 +2147,7 @@ object OrderRepository {
     }
 
     fun refreshHomecomingDropoffCoordinates(candidates: List<CapturedOrder>) {
-        if (orderDisplayMode != OrderDisplayMode.HOMECOMING) return
+        if (orderDisplayMode != OrderDisplayMode.H) return
         val keywords = homecomingKeywordList()
         if (keywords.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -1754,10 +2175,36 @@ object OrderRepository {
         return nearbyEtaMinutesByOrderId[order.id]?.takeIf { it >= 0 }
     }
 
+    fun isNearbyOrderVisible(order: CapturedOrder): Boolean {
+        if (!isPremiumFeatureEnabled()) return false
+        val minutes = nearbyEtaMinutes(order) ?: return false
+        return if (isReservationOrder(order)) {
+            nearbyShowsReservationOrders && canReachReservationOnTime(order, minutes)
+        } else {
+            minutes <= currentNearbyMaxMinutes()
+        }
+    }
+
+    fun isNearbyEtaWithinLimit(order: CapturedOrder): Boolean {
+        val minutes = nearbyEtaMinutes(order) ?: return false
+        return !isReservationOrder(order) && minutes <= currentNearbyMaxMinutes()
+    }
+
+    fun canReachReservationOnTime(
+        order: CapturedOrder,
+        etaMinutes: Int,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (etaMinutes < 0) return false
+        val reservationAt = extractReservationAtMillis(order, nowMillis) ?: return false
+        val arrivalAt = nowMillis + etaMinutes * 60_000L
+        return arrivalAt <= reservationAt
+    }
+
     fun currentNearbyMaxMinutes(): Int {
         val calendar = Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei"))
         val hour = calendar.get(Calendar.HOUR_OF_DAY)
-        return if (hour in 17..18) NEARBY_ORDER_PEAK_MAX_MINUTES else NEARBY_ORDER_MAX_MINUTES
+        return if (hour in 17..18) T2 else T1
     }
 
     fun isReservationOrder(order: CapturedOrder): Boolean {
@@ -1769,7 +2216,173 @@ object OrderRepository {
         return compact.contains("預約") || compact.contains("预约")
     }
 
+    internal fun extractReservationAtMillis(order: CapturedOrder, nowMillis: Long = System.currentTimeMillis()): Long? {
+        val candidates = mutableListOf<String>()
+        order.orderTime.trim().takeIf { it.isNotBlank() }?.let { candidates += it }
+        order.fullContent
+            .lineSequence()
+            .map { it.trim() }
+            .filter { line ->
+                line.contains("預約") ||
+                    line.contains("预约") ||
+                    line.contains("時間") ||
+                    line.contains("叫車時間") ||
+                    line.contains("⏰")
+            }
+            .forEach { candidates += it }
+
+        for (candidate in candidates) {
+            parseReservationCandidate(candidate, nowMillis)?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseReservationCandidate(raw: String, nowMillis: Long): Long? {
+        val text = raw
+            .replace("：", ":")
+            .replace("／", "/")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
+        if (text.isBlank()) return null
+        if (text.contains("現在") || text.contains("即時") || text.equals("now", ignoreCase = true)) return null
+
+        val timeMatch = Regex("(?<!\\d)(\\d{1,2}):(\\d{2})(?!\\d)").find(text)
+            ?: Regex("(?<!\\d)(\\d{3,4})(?!\\d)").find(text)
+            ?: return null
+        val hour: Int
+        val minute: Int
+        if (timeMatch.groupValues.size >= 3 && timeMatch.groupValues[2].isNotBlank()) {
+            hour = timeMatch.groupValues[1].toIntOrNull() ?: return null
+            minute = timeMatch.groupValues[2].toIntOrNull() ?: return null
+        } else {
+            val padded = timeMatch.groupValues[1].padStart(4, '0')
+            hour = padded.take(2).toIntOrNull() ?: return null
+            minute = padded.takeLast(2).toIntOrNull() ?: return null
+        }
+        if (hour !in 0..23 || minute !in 0..59) return null
+
+        val tz = TimeZone.getTimeZone("Asia/Taipei")
+        val now = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
+        val result = Calendar.getInstance(tz).apply {
+            timeInMillis = nowMillis
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+        }
+
+        Regex("(?<!\\d)(\\d{1,2})/(\\d{1,2})(?!\\d)").find(text)?.let { date ->
+            val month = date.groupValues[1].toIntOrNull()
+            val day = date.groupValues[2].toIntOrNull()
+            if (month != null && day != null && month in 1..12 && day in 1..31) {
+                result.set(Calendar.MONTH, month - 1)
+                result.set(Calendar.DAY_OF_MONTH, day)
+            }
+        }
+
+        if (result.timeInMillis < now.timeInMillis - 6 * 60 * 60_000L) {
+            result.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        return result.timeInMillis
+    }
+
     fun refreshNearbyEtas(originLat: Double, originLng: Double, candidates: List<CapturedOrder>) {
+        if (!isPremiumFeatureEnabled()) {
+            clearNearbyEtaState()
+            nearbyFilterStatus = "附近：進階功能未開啟"
+            return
+        }
+        if (!isTaiwanCoordinate(originLat, originLng)) {
+            clearNearbyEtaState()
+            nearbyFilterStatus = "附近：手機定位不可用"
+            return
+        }
+        val now = System.currentTimeMillis()
+
+        val eligibleOrders = candidates
+            .asSequence()
+            .filter { !it.isTagMessage && hasReliablePickupTarget(it) }
+            .take(30)
+            .toList()
+        val eligibleIds = eligibleOrders.map { it.id }.toSet()
+        pruneNearbyEtaState(eligibleIds)
+
+        if (eligibleOrders.isEmpty()) {
+            nearbyFilterStatus = "附近：目前沒有可計算 ETA 的上車點"
+            return
+        }
+
+        val originMovedKm = nearbyLastOriginLat?.let { lat ->
+            val lng = nearbyLastOriginLng ?: return@let null
+            haversineKm(lat, lng, originLat, originLng)
+        }
+        val originMoved = originMovedKm == null || originMovedKm >= NEARBY_REFRESH_MOVE_KM
+        val refreshExpired = now - nearbyLastRefreshAtMs >= NEARBY_REFRESH_INTERVAL_MS
+        val hasMissingEta = eligibleOrders.any { nearbyEtaMinutesByOrderId[it.id] == null }
+        val fullRefresh = originMoved || refreshExpired
+
+        if (!fullRefresh && !hasMissingEta) {
+            updateNearbyFilterStatus(eligibleOrders)
+            return
+        }
+
+        if (fullRefresh) {
+            clearNearbyEtaState()
+            nearbyLastOriginLat = originLat
+            nearbyLastOriginLng = originLng
+            nearbyLastRefreshAtMs = now
+        }
+
+        val targets = if (fullRefresh) {
+            eligibleOrders
+        } else {
+            eligibleOrders.filter { nearbyEtaMinutesByOrderId[it.id] == null }
+        }
+        nearbyFilterStatus = "附近：正在計算 ${targets.size} 筆 ETA"
+
+        targets.forEach { order ->
+            val lastRequestedAt = nearbyEtaRequestedAtByOrderId[order.id] ?: 0L
+            if (!fullRefresh && now - lastRequestedAt < NEARBY_REFRESH_INTERVAL_MS) return@forEach
+            nearbyEtaRequestedAtByOrderId[order.id] = now
+            diagnosticScope.launch {
+                val minutes = getEstimatedMinutes(originLat, originLng, buildEtaDestination(order))
+                nearbyEtaMinutesByOrderId[order.id] = minutes
+                updateNearbyFilterStatus(eligibleOrders)
+                sendLogToServer(
+                    WireLog.NEARBY_FILTER_ETA,
+                    "order_id=${order.id.take(80)}; minutes=$minutes; pickup=${order.roadName.take(100)}"
+                )
+            }
+        }
+    }
+
+    private fun clearNearbyEtaState() {
+        nearbyEtaMinutesByOrderId.clear()
+        nearbyEtaRequestedAtByOrderId.clear()
+    }
+
+    private fun pruneNearbyEtaState(activeOrderIds: Set<String>) {
+        nearbyEtaMinutesByOrderId.keys.toList()
+            .filter { it !in activeOrderIds }
+            .forEach { nearbyEtaMinutesByOrderId.remove(it) }
+        nearbyEtaRequestedAtByOrderId.keys.toList()
+            .filter { it !in activeOrderIds }
+            .forEach { nearbyEtaRequestedAtByOrderId.remove(it) }
+    }
+
+    private fun updateNearbyFilterStatus(eligibleOrders: List<CapturedOrder>) {
+        val maxMinutes = currentNearbyMaxMinutes()
+        val visibleCount = eligibleOrders.count { isNearbyOrderVisible(it) }
+        val pendingCount = eligibleOrders.count { nearbyEtaMinutesByOrderId[it.id] == null }
+        nearbyFilterStatus = when {
+            pendingCount > 0 -> "附近：已更新 $visibleCount 筆，剩餘 $pendingCount 筆計算中"
+            visibleCount > 0 -> "附近：符合條件 $visibleCount 筆"
+            nearbyShowsReservationOrders -> "附近：暫無 ${maxMinutes} 分鐘內即時單或可準時抵達預約單"
+            else -> "附近：暫無 ${maxMinutes} 分鐘內即時單"
+        }
+    }
+
+    /*
         if (!isPremiumFeatureEnabled()) {
             nearbyFilterStatus = "附近：進階功能未開啟"
             return
@@ -1809,12 +2422,14 @@ object OrderRepository {
                         "附近：已計算，暫無 ${maxMinutes} 分鐘內即時單；預約單一併顯示"
                     }
                     sendLogToServer(
-                        "NEARBY_FILTER_ETA",
+                        WireLog.NEARBY_FILTER_ETA,
                         "order_id=${order.id.take(80)}; minutes=$minutes; pickup=${order.roadName.take(100)}"
                     )
                 }
         }
     }
+
+    */
 
     private fun isTaiwanCoordinate(lat: Double, lng: Double): Boolean {
         return lat in 20.0..26.5 && lng in 118.0..123.5 && lat != 0.0 && lng != 0.0
@@ -1870,8 +2485,42 @@ object OrderRepository {
         }
     }
 
+    fun addTaggedMentionMessage(
+        context: Context,
+        groupName: String,
+        dispatcher: String,
+        message: String,
+        rawText: String,
+        timestamp: Long
+    ) {
+        val normalizedMessage = message.ifBlank { rawText }.trim()
+        if (normalizedMessage.isBlank()) return
+        val id = "MENTION_${groupName}_${dispatcher}_${timestamp}_${normalizedMessage.hashCode()}"
+        if (taggedMentionMessages.any { it.id == id }) return
+        taggedMentionMessages.add(
+            0,
+            TaggedMentionMessage(
+                id = id,
+                groupName = groupName,
+                dispatcher = dispatcher,
+                message = normalizedMessage,
+                rawText = rawText,
+                timestamp = timestamp
+            )
+        )
+        while (taggedMentionMessages.size > 30) {
+            taggedMentionMessages.removeAt(taggedMentionMessages.size - 1)
+        }
+        saveSettings(context)
+    }
+
+    fun clearTaggedMentionMessages(context: Context) {
+        taggedMentionMessages.clear()
+        saveSettings(context)
+    }
+
     fun clear(context: Context) {
-        orders.clear(); runtimeOrderStates.clear(); failedParsings.clear(); clearActive(); lastProcessedOrderId = ""
+        orders.clear(); runtimeOrderStates.clear(); failedParsings.clear(); taggedMentionMessages.clear(); clearActive(); lastProcessedOrderId = ""
         saveSettings(context)
     }
 
@@ -1883,10 +2532,11 @@ object OrderRepository {
 
     fun loadFromDisk(context: Context) {
         val prefs = context.getSharedPreferences("orders_cache", Context.MODE_PRIVATE)
-        authCode = sanitizeAuthCode(prefs.getString("auth_code", "") ?: "")
-        deviceUid = sanitizeDeviceUid(prefs.getString("device_uid", "") ?: "")
-        googleMapsApiKey = sanitizeGoogleMapsApiKey(prefs.getString("google_maps_api_key", "") ?: "")
+        authCode = sanitizeAuthCode(SecurePrefs.getString(context, prefs, SecurePrefs.AUTH, "auth_code"))
+        deviceUid = sanitizeDeviceUid(SecurePrefs.getString(context, prefs, SecurePrefs.DEVICE, "device_uid"))
+        googleMapsApiKey = sanitizeGoogleMapsApiKey(SecurePrefs.getString(context, prefs, SecurePrefs.MAPS, "google_maps_api_key"))
         ensureDeviceUid(context)
+        refreshClientIntegrity(context)
         isClientIdentityReady = prefs.getBoolean("client_identity_ready", false) &&
             authCode.matches(Regex("[A-Z0-9]{4,32}")) &&
             deviceUid.matches(Regex("[A-Za-z0-9]{4,128}"))
@@ -1896,18 +2546,18 @@ object OrderRepository {
         lastClientConfigSuccessAt = 0L
         hasAcceptedPilotConsent = prefs.getBoolean("pilot_consent_accepted", false)
         pilotConsentAcceptedAt = prefs.getString("pilot_consent_accepted_at", "") ?: ""
-        isHomecomingMode = prefs.getBoolean("homecoming_mode", false)
-        homecomingKeywords = prefs.getString("homecoming_keywords", "") ?: ""
+        isHomecomingMode = prefs.getBoolean("hm", false)
+        homecomingKeywords = prefs.getString("hk", "") ?: ""
         uiDisplaySize = runCatching {
             UiDisplaySize.valueOf(prefs.getString("ui_display_size", UiDisplaySize.STANDARD.name) ?: UiDisplaySize.STANDARD.name)
         }.getOrDefault(UiDisplaySize.STANDARD)
-        nearbyShowsReservationOrders = prefs.getBoolean("nearby_shows_reservation_orders", true)
+        nearbyShowsReservationOrders = prefs.getBoolean("nr", true)
         orderDisplayMode = runCatching {
             OrderDisplayMode.valueOf(prefs.getString("order_display_mode", "") ?: "")
         }.getOrElse {
-            if (isHomecomingMode) OrderDisplayMode.HOMECOMING else OrderDisplayMode.ALL
+            if (isHomecomingMode) OrderDisplayMode.H else OrderDisplayMode.A
         }
-        isHomecomingMode = orderDisplayMode == OrderDisplayMode.HOMECOMING
+        isHomecomingMode = orderDisplayMode == OrderDisplayMode.H
         val savedUserTag = prefs.getString("user_tag", "") ?: ""
         userTag = if (savedUserTag == LEGACY_DEFAULT_USER_TAG) "" else savedUserTag
         
@@ -1989,6 +2639,31 @@ object OrderRepository {
             failedParsings.clear()
             for (i in 0 until fArr.length()) { failedParsings.add(fArr.getString(i)) }
         } catch (e: Exception) {}
+
+        val mentionStr = prefs.getString("tagged_mention_messages", "[]") ?: "[]"
+        try {
+            val arr = JSONArray(mentionStr)
+            taggedMentionMessages.clear()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val message = obj.optString("message", "").trim()
+                val rawText = obj.optString("raw_text", "").trim()
+                if (message.isBlank() && rawText.isBlank()) continue
+                taggedMentionMessages.add(
+                    TaggedMentionMessage(
+                        id = obj.optString("id", "MENTION_${i}_${message.hashCode()}"),
+                        groupName = obj.optString("group", ""),
+                        dispatcher = obj.optString("dispatcher", ""),
+                        message = message.ifBlank { rawText },
+                        rawText = rawText,
+                        timestamp = obj.optLong("timestamp", 0L)
+                    )
+                )
+            }
+            while (taggedMentionMessages.size > 30) {
+                taggedMentionMessages.removeAt(taggedMentionMessages.size - 1)
+            }
+        } catch (e: Exception) {}
         
         // 啟動時順便抓取過濾規則與動態標籤
         fetchClientConfig()
@@ -1998,18 +2673,21 @@ object OrderRepository {
 
     fun saveSettings(context: Context) {
         val prefs = context.getSharedPreferences("orders_cache", Context.MODE_PRIVATE)
+        SecurePrefs.putString(context, prefs, SecurePrefs.AUTH, sanitizeAuthCode(authCode))
+        SecurePrefs.putString(context, prefs, SecurePrefs.DEVICE, sanitizeDeviceUid(deviceUid))
+        SecurePrefs.putString(context, prefs, SecurePrefs.MAPS, sanitizeGoogleMapsApiKey(googleMapsApiKey))
         prefs.edit {
-            putString("auth_code", sanitizeAuthCode(authCode))
-            putString("device_uid", sanitizeDeviceUid(deviceUid))
-            putString("google_maps_api_key", sanitizeGoogleMapsApiKey(googleMapsApiKey))
+            remove("auth_code")
+            remove("device_uid")
+            remove("google_maps_api_key")
             putBoolean("client_identity_ready", isClientIdentityReady)
             putBoolean("pilot_consent_accepted", hasAcceptedPilotConsent)
             putString("pilot_consent_accepted_at", pilotConsentAcceptedAt)
-            putBoolean("homecoming_mode", orderDisplayMode == OrderDisplayMode.HOMECOMING)
+            putBoolean("hm", orderDisplayMode == OrderDisplayMode.H)
             putString("order_display_mode", orderDisplayMode.name)
             putString("ui_display_size", uiDisplaySize.name)
-            putBoolean("nearby_shows_reservation_orders", nearbyShowsReservationOrders)
-            putString("homecoming_keywords", homecomingKeywords)
+            putBoolean("nr", nearbyShowsReservationOrders)
+            putString("hk", homecomingKeywords)
             putString("user_tag", userTag)
             
             val gArr = JSONArray()
@@ -2054,6 +2732,19 @@ object OrderRepository {
             val fArr = JSONArray()
             failedParsings.forEach { fArr.put(it) }
             putString("failed_parsings", fArr.toString())
+
+            val mentionArr = JSONArray()
+            taggedMentionMessages.forEach {
+                mentionArr.put(JSONObject().apply {
+                    put("id", it.id)
+                    put("group", it.groupName)
+                    put("dispatcher", it.dispatcher)
+                    put("message", it.message)
+                    put("raw_text", it.rawText)
+                    put("timestamp", it.timestamp)
+                })
+            }
+            putString("tagged_mention_messages", mentionArr.toString())
         }
     }
 }

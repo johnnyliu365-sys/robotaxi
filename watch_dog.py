@@ -12,7 +12,7 @@ from datetime import datetime
 try:
     from dotenv import load_dotenv
     load_dotenv()
-    load_dotenv(".env.agent.local", override=False)
+    load_dotenv(".env.agent.local", override=True)
 except ImportError:
     pass
 

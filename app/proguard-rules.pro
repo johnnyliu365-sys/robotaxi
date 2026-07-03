@@ -24,14 +24,23 @@
 # R8 obfuscates and shrinks release builds; it is not real encryption.
 # Keep only Android framework entry-point names stable so manifest-driven
 # activity/service startup remains reliable.
--keepattributes Signature,RuntimeVisibleAnnotations,RuntimeInvisibleAnnotations,InnerClasses,EnclosingMethod
+-renamesourcefileattribute X
+-keepattributes Signature,InnerClasses,EnclosingMethod
 
--keepnames class com.example.myapplication.MainActivity
--keepnames class com.example.myapplication.OrderNotificationService
--keepnames class com.example.myapplication.OrderAccessibilityService
--keepnames class com.example.myapplication.TrackingService
+-keepnames class com.example.myapplication.A0
+-keepnames class com.example.myapplication.A1
+-keepnames class com.example.myapplication.A2
+-keepnames class com.example.myapplication.A3
 
--keepclassmembers enum * {
-    public static **[] values();
-    public static ** valueOf(java.lang.String);
+# Release builds must not carry local diagnostic log strings into DEX.
+# Server audit packets are sent through OrderRepository.sendLogToServer and are
+# intentionally not stripped here because backend runtime parsing depends on them.
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+    public static int e(...);
+    public static int wtf(...);
+    public static boolean isLoggable(...);
 }

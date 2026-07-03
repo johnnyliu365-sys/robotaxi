@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "ruleset_version": "order-extraction-rules-20260703-1",
+  "connected_to_reciever": true,
+  "purpose": "準備把常變訂單解析規則資料化，之後可用 mtime 檢查或 admin reload 端點熱載入，減少重啟 Reciever。",
+  "current_status": {
+    "loaded_by_runtime": true,
+    "safe_to_edit_without_restart": true,
+    "requires_code_change_to_activate": false,
+    "runtime_scope": "Reciever /notification/resolve debug model-first path"
+  },
+  "files": {
+    "no_order_patterns": "data/order_extraction/no_order_patterns.json",
+    "field_label_aliases": "data/order_extraction/field_label_aliases.json",
+    "field_cleanup_rules": "data/order_extraction/field_cleanup_rules.json",
+    "corrections": "data/order_extraction/corrections_20260630_user_review.jsonl"
+  },
+  "future_reload_policy": {
+    "recommended_strategy": "load once, compare file mtime before each decision, atomic swap on successful validation",
+    "manual_reload_endpoint": "/admin/reload_order_model",
+    "failure_behavior": "keep previous valid ruleset and log load error",
+    "validation_required": [
+      "valid json",
+      "regex compile success",
+      "required id fields unique",
+      "smoke tests pass"
+    ]
+  }
+}

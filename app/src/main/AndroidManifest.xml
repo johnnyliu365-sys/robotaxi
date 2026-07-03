@@ -32,7 +32,7 @@
         android:usesCleartextTraffic="false">
 
         <activity
-            android:name="com.example.myapplication.MainActivity"
+            android:name="com.example.myapplication.A0"
             android:exported="true"
             android:label="${robotaxiAppLabel}"
             android:theme="@style/Theme.MyApplication">
@@ -42,16 +42,16 @@
             </intent-filter>
         </activity>
 
-        <service android:name="com.example.myapplication.OrderNotificationService" android:label="${robotaxiNotificationServiceLabel}" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
+        <service android:name="com.example.myapplication.A1" android:label="${robotaxiNotificationServiceLabel}" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
 
-        <service android:name="com.example.myapplication.OrderAccessibilityService" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="${robotaxiAccessibilityServiceLabel}" android:exported="true">
+        <service android:name="com.example.myapplication.A2" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:label="${robotaxiAccessibilityServiceLabel}" android:exported="true">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility_service_config" />
         </service>
 
-        <service android:name="com.example.myapplication.TrackingService" android:foregroundServiceType="location" android:exported="false" />
+        <service android:name="com.example.myapplication.A3" android:foregroundServiceType="location" android:exported="false" />
 
     </application>
 </manifest>

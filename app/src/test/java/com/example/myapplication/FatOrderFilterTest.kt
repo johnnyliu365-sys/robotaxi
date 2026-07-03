@@ -152,6 +152,21 @@ class FatOrderFilterTest {
     }
 
     @Test
+    fun zhongliToLuzhouManualReportQualifiesAsFatOrder() {
+        val candidate = order(
+            pickup = "中壢區元化路二段109號",
+            dropoff = "蘆洲區中華街175巷100號",
+            pickupLat = 24.9623931,
+            pickupLng = 121.2205253,
+            dropoffLat = 25.0794464,
+            dropoffLng = 121.4613292
+        )
+
+        assertTrue(OrderRepository.fatOrderQualifies(candidate))
+        assertEquals("肥單", OrderRepository.fatOrderBadgeLabel(candidate))
+    }
+
+    @Test
     fun truncatedOrderNeverQualifiesAsFatOrder() {
         val candidate = order(
             pickup = "台北市信義區基隆路一段398號",

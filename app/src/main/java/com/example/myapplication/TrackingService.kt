@@ -22,7 +22,7 @@ import kotlinx.coroutines.*
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-class TrackingService : Service(), SensorEventListener {
+class A3 : Service(), SensorEventListener {
 
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var sensorManager: SensorManager
@@ -58,8 +58,8 @@ class TrackingService : Service(), SensorEventListener {
     }
 
     private fun remoteLog(msg: String) {
-        Log.d("TRACKING_LOG", msg)
-        OrderRepository.sendLogToServer("TRACKING_LOG", msg)
+        Log.d(WireLog.TRACKING_LOG, msg)
+        OrderRepository.sendLogToServer(WireLog.TRACKING_LOG, msg)
     }
 
     private fun hasLocationPermission(): Boolean {
@@ -73,11 +73,11 @@ class TrackingService : Service(), SensorEventListener {
         super.onCreate()
         OrderRepository.loadFromDisk(applicationContext)
         if (!hasLocationPermission()) {
-            Log.d("TRACKING_LOG", "TrackingService: location permission missing, stop upload")
+            Log.d(WireLog.TRACKING_LOG, "t=E01")
             stopSelf()
             return
         }
-        remoteLog("TrackingService: started, sensor/location upload active")
+        remoteLog("t=S01")
         
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -240,7 +240,7 @@ class TrackingService : Service(), SensorEventListener {
             manager.createNotificationChannel(channel)
         }
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-            ?: Intent(this, MainActivity::class.java)
+            ?: Intent(this, A0::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -269,7 +269,7 @@ class TrackingService : Service(), SensorEventListener {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        remoteLog("TrackingService: app task removed, stop sensor/location upload")
+        remoteLog("t=S02")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -282,7 +282,7 @@ class TrackingService : Service(), SensorEventListener {
 
     override fun onDestroy() {
         super.onDestroy()
-        remoteLog("TrackingService: destroyed, stop sensor/location upload")
+        remoteLog("t=S03")
         OrderRepository.currentTrackingMode = TrackingMode.STATIONARY
         serviceScope.cancel()
         if (::sensorManager.isInitialized) sensorManager.unregisterListener(this)

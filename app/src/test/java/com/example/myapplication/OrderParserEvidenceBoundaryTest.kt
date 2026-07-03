@@ -73,7 +73,7 @@ class OrderParserEvidenceBoundaryTest {
         assertNull(result.failureReason)
         assertEquals("\u6843\u5712\u6A5F\u5834\u7B2C\u4E00\u822A\u5EC8", result.pickup)
         assertEquals("\u5167\u6E56\u5340\u74B0\u5C71\u8DEF\u4E8C\u6BB551\u865F\u4E94\u6A13", result.destination)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_UNGEOCODED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R5))
         assertTrue(
             "riskFlags=${result.riskFlags}, pickupConfidence=${result.pickupConfidence}, " +
                 "dropoffConfidence=${result.dropoffConfidence}, matchedRules=${result.matchedRules}",
@@ -93,8 +93,8 @@ class OrderParserEvidenceBoundaryTest {
         assertEquals("", result.destination)
         assertEquals("7:00", result.orderTime)
         assertTrue(result.matchedRules.contains("reservation_time_pickup_arrival"))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_MISSING))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_LOW_CONFIDENCE))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R1))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R2))
     }
 
     @Test

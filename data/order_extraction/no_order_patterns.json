@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "ruleset_version": "no-order-patterns-20260703-1",
+  "connected_to_reciever": true,
+  "default_flags": "i",
+  "patterns": [
+    {
+      "id": "no_order_reformat_marker",
+      "pattern": "以\\s*下\\s*重\\s*整",
+      "reason": "群組重整分隔文字，不是訂單"
+    },
+    {
+      "id": "no_order_all_dispatched_marker",
+      "pattern": "以\\s*上\\s*全\\s*派\\s*出|全\\s*派\\s*出|已\\s*全\\s*派\\s*出",
+      "reason": "派單員狀態公告，表示前面訂單已派出，不是新訂單"
+    },
+    {
+      "id": "no_order_empty_trip_leave",
+      "pattern": "離開空趟",
+      "reason": "空趟/回報流程，不是乘車訂單"
+    },
+    {
+      "id": "no_order_empty_trip_apply",
+      "pattern": "申請空趟",
+      "reason": "空趟申請說明，不是乘車訂單"
+    },
+    {
+      "id": "no_order_giveup_without_report",
+      "pattern": "未回報\\s*視同放棄",
+      "reason": "管理規則說明，不是訂單"
+    },
+    {
+      "id": "no_order_driver_number_teaching",
+      "pattern": "司機編號\\s*不懂",
+      "reason": "教學/管理訊息，不是訂單"
+    },
+    {
+      "id": "no_order_report_time_only",
+      "pattern": "你還在路上的話報時就好",
+      "reason": "派單後狀態溝通，不是新訂單"
+    },
+    {
+      "id": "no_order_wait_a_moment",
+      "pattern": "稍等一下",
+      "reason": "聊天/狀態回覆，不是新訂單"
+    },
+    {
+      "id": "no_order_student_food_chat",
+      "pattern": "學生說買吃的",
+      "reason": "聊天/補充狀態，不是新訂單"
+    },
+    {
+      "id": "no_order_chat_tangyuan",
+      "pattern": "搓湯圓",
+      "reason": "聊天文字，不是新訂單"
+    },
+    {
+      "id": "no_order_at_dropoff_numbers_only",
+      "pattern": "@\\S+\\s*⬇️?\\s*\\d{1,3}\\s+\\d{2,4}$",
+      "reason": "純標註與數字回覆，缺少可用上車地"
+    },
+    {
+      "id": "no_order_at_mention_reply",
+      "pattern": "^\\s*(?:[^：:\\n]{1,28}\\s*[：:]\\s*)?@\\S+\\s+.+$",
+      "reason": "@派單員或@司機的搶單/溝通回覆，不應建立為網格訂單"
+    }
+  ]
+}

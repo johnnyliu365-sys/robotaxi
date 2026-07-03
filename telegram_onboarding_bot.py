@@ -39,6 +39,10 @@ OWNER_CHAT_IDS = {
     for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "6456903775")).split(",")
     if item.strip()
 }
+OWNER_TELEGRAM_USERNAME = os.getenv("OWNER_TELEGRAM_USERNAME", "").strip().lstrip("@")
+OWNER_DIRECT_URL = os.getenv("OWNER_TELEGRAM_URL", "").strip()
+if not OWNER_DIRECT_URL and OWNER_TELEGRAM_USERNAME:
+    OWNER_DIRECT_URL = f"https://t.me/{OWNER_TELEGRAM_USERNAME}"
 DB_NAME = os.getenv("DB_NAME", str(BASE_DIR / "robotaxi_monitor.db"))
 APK_DOWNLOAD_URL = os.getenv("APK_DOWNLOAD_URL", "").strip()
 TOKEN_PREFIX = re.sub(r"[^A-Z0-9]", "", os.getenv("ONBOARDING_TOKEN_PREFIX", "RT").upper())[:8]
@@ -59,7 +63,7 @@ OWNER_PRO_RE = re.compile(r"^/?(?:pro|premium)\s+([A-Z0-9]{4,32})$", re.IGNORECA
 OWNER_BASIC_RE = re.compile(r"^/?(?:basic|unpro)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
 OWNER_EXTEND_RE = re.compile(r"^/?(?:extend|renew|延長)\s+([A-Z0-9]{4,32})\s+(\d{1,3})$", re.IGNORECASE)
 OWNER_CONTROL_RE = re.compile(r"^/?(observe|disable|enable)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
-OWNER_REPLY_RE = re.compile(r"^/?reply\s+(-?\d+)\s+(.{1,3500})$", re.IGNORECASE | re.DOTALL)
+OWNER_REPLY_RE = re.compile(r"^/?reply(?:@[A-Za-z0-9_]+)?\s+(-?\d+)\s+(.{1,3500})$", re.IGNORECASE | re.DOTALL)
 TELEGRAM_TEXT_LIMIT = 3600
 START_GUIDE_PATH = BASE_DIR / "docs" / "ONBOARDING_START.md"
 DRIVER_GUIDE_PATH = BASE_DIR / "docs" / "DRIVER_APP_SETUP_GUIDE.md"
@@ -325,6 +329,20 @@ def owner_review_keyboard(application_id):
             {"text": "拒絕", "callback_data": f"reject:{application_id}"},
         ]]
     }
+
+
+def owner_direct_keyboard():
+    if not OWNER_DIRECT_URL:
+        return None
+    return {
+        "inline_keyboard": [[
+            {"text": "直接私訊管理員", "url": OWNER_DIRECT_URL},
+        ]]
+    }
+
+
+def is_group_chat(chat):
+    return chat.get("type") in ("group", "supergroup")
 
 
 def get_state(user_id):
@@ -926,6 +944,17 @@ def handle_support(user, chat_id):
     )
 
 
+def handle_group_support(chat_id):
+    if OWNER_DIRECT_URL:
+        send_message(
+            chat_id,
+            "付費群組成員可以直接私訊管理員。",
+            owner_direct_keyboard(),
+        )
+    else:
+        send_message(chat_id, "管理員私訊連結尚未設定，請改用 bot 私訊留言。")
+
+
 def handle_support_message(user, chat_id, text):
     value = text.strip()
     if not value:
@@ -1112,7 +1141,10 @@ def handle_user_message(message):
     elif command in ("/guide", "使用教學"):
         handle_guide(user, chat_id)
     elif command in ("/support", "聯絡管理員"):
-        handle_support(user, chat_id)
+        if is_group_chat(chat):
+            handle_group_support(chat_id)
+        else:
+            handle_support(user, chat_id)
     elif command == "/cancel":
         clear_state(user["id"])
         send_message(chat_id, "已取消目前申請輸入。", main_keyboard())

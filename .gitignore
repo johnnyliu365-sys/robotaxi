@@ -15,8 +15,10 @@ __pycache__/
 .pytest_cache/
 venv/
 .venv/
+.runtime/
 
 # Android / Gradle generated files
+local.properties
 .gradle/
 .gradle-user-home/
 .kotlin/
@@ -29,6 +31,7 @@ app/build/
 *.db-wal
 *.sqlite
 *.sqlite3
+docker-data/
 local_osm_assets.db
 quality_orders.db
 address_cache_export.json
@@ -57,14 +60,21 @@ output-metadata.json
 *.tar
 *.gz
 *.corrupt-*
+ops_packages/
 
 # ML / training data / model artifacts
 training_data/
 data/
+!data/
+data/*
+!data/order_extraction/
+!data/order_extraction/*.json
+!data/order_extraction/*.jsonl
 robotaxi_ml/
 models/
 TRAINING_SAMPLES.md
 *.jsonl
+!data/order_extraction/*.jsonl
 *.npy
 *.npz
 *.pt
@@ -83,6 +93,10 @@ Logic_engine/reports_to_tg.txt
 runtime_exports/
 runtime_exports_from_a/
 _runtime_claim_session_fix_stage/
+
+# Docker runtime secrets / mounted credentials
+docker/cloudflared/*.json
+docker/cloudflared/cert.pem
 
 # Generated analysis reports and raw pulls
 docs/*_raw.json

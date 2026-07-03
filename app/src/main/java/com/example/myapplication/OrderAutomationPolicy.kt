@@ -2,10 +2,10 @@ package com.example.myapplication
 
 object OrderAutomationPolicy {
     private val blockingRiskFlags = setOf(
-        OrderRiskFlag.PICKUP_MISSING,
-        OrderRiskFlag.PICKUP_LOW_CONFIDENCE,
-        OrderRiskFlag.NOTIFICATION_TRUNCATED,
-        OrderRiskFlag.INTEGRATED_SPLIT_RISK
+        OrderRiskFlag.R1,
+        OrderRiskFlag.R2,
+        OrderRiskFlag.R7,
+        OrderRiskFlag.R8
     )
 
     fun canAutoReply(parsed: ParsedOrder, likelyTruncated: Boolean, isTag: Boolean): Boolean {

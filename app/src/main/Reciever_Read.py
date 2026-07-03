@@ -11,8 +11,12 @@ DB_READ = "quality_orders.db"
 DB_MONITOR_PATH = "C:/Users/GameBoy/AndroidStudioProjects/MyApplication/robotaxi_monitor.db"
 
 # [安全性管理]
-AUTHORIZED_TABLET_TOKENS = {"TABLET_VIEW_999", "TABLET_VIEW_BOSS"}
-B_PUSH_TOKEN = "ROBOTAXI_V1_SECURE_TOKEN_2024"
+AUTHORIZED_TABLET_TOKENS = {
+    token.strip()
+    for token in os.getenv("ROBOTAXI_TABLET_VIEW_TOKENS", "").split(",")
+    if token.strip()
+}
+B_PUSH_TOKEN = os.getenv("B_ACCESS_TOKEN", "").strip()
 
 def haversine(lon1, lat1, lon2, lat2):
     """計算兩點間的公里數"""
@@ -103,7 +107,7 @@ def get_map_data():
 
 @app.route('/map')
 def tactical_map():
-    token = request.args.get("token", "TABLET_VIEW_999")
+    token = request.args.get("token", "")
     html_template = """
     <!DOCTYPE html>
     <html>

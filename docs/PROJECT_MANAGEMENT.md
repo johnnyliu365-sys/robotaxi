@@ -1,6 +1,6 @@
 # Robotaxi Project Management
 
-Last updated: 2026-06-11 Asia/Taipei
+Last updated: 2026-06-26 Asia/Taipei
 
 This is the single active project management and backlog file for the Robotaxi project.
 
@@ -31,6 +31,14 @@ Minimum integrity check:
 - When running backend Python tests from Codex, use non-sandbox permission and directly call the known local Python path: `C:\Users\GameBoy\AppData\Local\Programs\Python\Python311\python.exe`. The sandbox may report `Access denied` for `AppData`, which must not be treated as Python missing.
 - Confirm `docs/PROJECT_MANAGEMENT.md` was not overwritten or forked.
 - Do not proceed with feature work until the affected area is verified or explicitly isolated.
+
+Release identity rule:
+
+- Driver-facing release builds must keep the production package id and release signing key fixed.
+- Driver-facing release builds must be Release/R8/minify builds. Do not hand out debug-signed APKs to drivers.
+- Debug/test builds must use the dedicated debug/test package id and must be stored separately from driver release artifacts.
+- Never change package id, signing config, or backend channel for a driver APK unless the release note explicitly says it is a breaking reinstall build.
+- Before any driver APK/AAB is distributed, run the PM-SEC-01 APK safety gate.
 
 Other documents may describe architecture, policies, historical reports, setup guides, or release notes, but active task ownership and priority belong here.
 
@@ -74,6 +82,58 @@ BLOCKED    cannot proceed without user/external input
 ```
 
 ## Active Work Window
+
+### PM-INFRA-01 Cloud VM Provisioning
+
+Status: DEFERRED
+
+Decision:
+
+```text
+Do not spend current implementation time on AWS Lightsail / DigitalOcean provisioning.
+Keep A-machine production running for current drivers.
+Prepare cloud staging after Docker baseline is verified.
+```
+
+Target when resumed:
+
+- Create a staging VM first, not direct production migration.
+- Deploy Robotaxi backend through Docker.
+- Point `dev-api.rtx-helper.uk` to cloud staging.
+- Keep `api.rtx-helper.uk` on A-machine until cloud staging passes auth, geocode, order ingestion, runtime replay, report forwarding, and watchdog/health checks.
+
+### PM-INFRA-02 Docker Baseline
+
+Status: IN_PROGRESS
+
+Purpose:
+
+```text
+Containerize the backend enough for reproducible B-machine/cloud staging without touching A-machine production.
+```
+
+Scope:
+
+- `Reciever.py` as `robotaxi-api`.
+- `Reciever_Read.py` as `robotaxi-map`.
+- Optional `telegram_onboarding_bot.py` profile, only when no other copy of the same bot is running.
+- SQLite DB and `.env` remain mounted runtime files, not image content.
+
+Acceptance:
+
+- `docker compose build` succeeds.
+- `docker compose up -d robotaxi-api robotaxi-map` starts both services.
+- `/client_config` succeeds with a real token/device pair.
+- `/api/geocode` succeeds when API keys are present.
+- Docker image does not contain `.env`, SQLite DB, logs, APK/AAB, training data, model weights, or Cloudflare credentials.
+
+Reference:
+
+- `Dockerfile`
+- `docker-compose.yml`
+- `.dockerignore`
+- `requirements-backend.txt`
+- `docs/DOCKER_DEPLOYMENT.md`
 
 ### Runtime Log Validation Marker
 
@@ -942,13 +1002,30 @@ Status: PARTIAL
 
 Imported from `MVP_SECURITY_TODO.md` Phase 5.
 
+Hard rule:
+
+- Production driver APK/AAB identity is stable: fixed package id, fixed release signing key, fixed production backend channel.
+- Production driver APK/AAB must be Release/R8/minify. Debug signing is never acceptable for driver distribution.
+- Debug/test APKs must use a separate package id and must be stored under the debug artifact folder.
+- Release/R8 driver artifacts must be stored under the release artifact folder.
+- If package id or signing key changes, treat it as a breaking reinstall release and get explicit owner approval first.
+- APK-only reverse engineering must not reveal reusable secrets, admin capability, backend maintenance flow, premium decision logic, assignment/state-machine logic, ML/rule correction logic, or enough implementation detail for an LLM-assisted copycat to reproduce the service from the client package alone.
+
 Tasks:
 
-- Check APK for hard-coded Telegram bot token, Google API key, admin token, and sensitive endpoints.
+- Check APK/AAB for hard-coded Telegram bot token, Google API key, admin token, owner chat id, Cloudflare credential, private backend URL, B-machine URL, TEST999 default token, and sensitive endpoints.
 - Check token / UID / Google API key storage.
 - Confirm logs do not output full token, API key, or sensitive user content.
 - Confirm debug build exposure is acceptable for closed testing.
 - Keep R8/minify release candidate available for broader closed testing.
+- Verify release package id matches the previous production driver package id.
+- Verify release certificate fingerprint matches the previous production driver certificate fingerprint.
+- Verify versionCode/versionName are intentional.
+- Verify backend feature flags, premium state, token state, and API-key selection are server-controlled, not hard-coded in the APK.
+- Verify short-lived permission/cache behavior still fails closed after token revoke/disable.
+- Verify Token + Device UID binding still blocks copied token reuse.
+- Verify abnormal backend behavior can disable or block a token/device without rebuilding the APK.
+- If Play distribution is used, evaluate Play Integrity for copied APK / modified client risk before wider release.
 
 ### PM-SEC-02 Management API Minimum Defense
 
@@ -1065,6 +1142,24 @@ Future layers:
 - group disable.
 - auto-send disable only.
 - observe-only mode only.
+
+### PM-DEV-04 Debug Automation Artifact Policy
+
+Status: ACTIVE
+
+Decision:
+
+```text
+Do not produce separate "safe" debug automation APKs unless explicitly requested.
+Debug automation testing uses the aggressive variant as the normal test artifact.
+Release artifacts remain Release/R8/minified and separate from Debug artifacts.
+```
+
+Reason:
+
+- Maintaining both safe and aggressive debug APKs caused unnecessary install/package confusion.
+- The aggressive path is now the expected test baseline for owner-side validation.
+- Production driver builds must still follow Release/R8 signing and safety gates.
 
 ## Document Ownership Rules
 

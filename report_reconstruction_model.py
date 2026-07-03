@@ -11,12 +11,12 @@ TPE = timezone(timedelta(hours=8))
 UTC = timezone.utc
 
 REPORT_TAGS = ("MANUAL_REPORT", "AUTO_REPORT")
-ADDRESS_HINT_RE = re.compile(r"(市|縣|區|鄉|鎮|路|街|段|巷|弄|號|大道|車站|機場|社區|大樓|醫院|飯店|商旅|超商|全家|7-11)")
-STRONG_ADDRESS_HINT_RE = re.compile(r"(路|街|段|巷|弄|號|大道|車站|機場|社區|大樓|醫院|飯店|商旅|超商|全家|7-11)")
+ADDRESS_HINT_RE = re.compile(r"(市|縣|區|鄉|鎮|路|街|段|巷|弄|號|大道|車站|捷運站|機場|社區|校區|護專|大學|學校|門口|大樓|醫院|飯店|商旅|超商|全家|7-11)")
+STRONG_ADDRESS_HINT_RE = re.compile(r"(路|街|段|巷|弄|號|大道|車站|捷運站|機場|社區|校區|護專|大學|學校|門口|大樓|醫院|飯店|商旅|超商|全家|7-11)")
 TIME_RE = re.compile(r"(?:(?:預約|時間)[:：]?\s*)?(\d{1,2})[:：](\d{2})")
 FARE_RE = re.compile(r"(\$?\d{2,5}\s*[／/]\s*\d{1,4}|固\s*\$?\d+|\$\s*\d+)")
-P_TAG_RE = re.compile(r"(?:\[P_TAG\]|上車地點|上車|乘車地點|出發地|起點|⬆️|⬆|🔼|▲)[:：]?\s*")
-D_TAG_RE = re.compile(r"(?:\[D_TAG\]|下車地點|下車|目的地|目地|終點|⬇️|⬇|🔽|▼)[:：]?\s*")
+P_TAG_RE = re.compile(r"(?:\[P_TAG\]|這裡上車|上車地點|上車地址|上車點|上車|乘車地點|出發地|起點|我要叫車|叫車|⬆️|⬆|🔼|▲|📍這裡上車)\s*[:：]?\s*")
+D_TAG_RE = re.compile(r"(?:\[D_TAG\]|這裡下車|下車地點|下車地址|下車點|下車|下车|目的地|目的|目地|終點|⬇️|⬇|🔽|▼|📍這裡下車|(?<![客暫])下(?=\s|[\u4e00-\u9fffA-Za-z0-9]))\s*[:：]?\s*")
 SENDER_PREFIX_RE = re.compile(r"^\s*[^:\n：]{1,24}\s*[:：]\s*")
 DISTRICT_PREFIX_RE = re.compile(r"^(台北|北市|新北|桃園|基隆|三重|蘆洲|淡水|北投|士林|大同|中山|松山|信義|大安|萬華|中正|文山|內湖|南港|板橋|新莊|泰山|五股|林口|八里|汐止|中和|永和|土城|樹林|新店|三峽|龜山|蘆竹|中壢|平鎮|桃園區|機場)$")
 CONTINUATION_PREFIX_RE = re.compile(r"^(旁|旁邊|附近|對面|門口|樓下|地下|社區|全家|7-11|便利商店|停|靠|近|內|外|隔壁)")
@@ -25,7 +25,11 @@ WEAK_PLACE_RE = re.compile(r"^.{1}$")
 ORDER_HEADER_RE = re.compile(r"^(?:[A-Z]\s*)?(?:MW|V)?\s*(?:市區單|代駕服務|乘車單|訂單|機場預約單)$", re.I)
 SEPARATOR_RE = re.compile(r"^[\-—─━_＝=]{3,}$")
 ROUTE_CONTINUATION_RE = re.compile(r"^(先到|再到|中停|停靠)(.+)$")
-LINE_CODE_PREFIX_RE = re.compile(r"^[A-Z]\s*(?=[\u4e00-\u9fff\d])")
+LINE_CODE_PREFIX_RE = re.compile(r"^[A-Z]\s*(?=[\u4e00-\u9fff\d])", re.I)
+LINE_CODE_TIME_PREFIX_RE = re.compile(r"^[A-Z]\s*(?:\d{4}|\d{1,2}[:：]\d{2})\s*(?=\S)", re.I)
+RESERVATION_HEADER_ONLY_RE = re.compile(
+    r"^(?:⏰)?(?:預約|叫車時間|時間)?(?:\d{1,2}/\d{1,2})?(?:\d{1,2}[:：]\d{2}|\d{4})(?:尚未到轉發時間)?$"
+)
 TIME_DISTRICT_FRAGMENT_RE = re.compile(r"^(?:\d{3,4}\s*)?(?:台北|北市|新北|桃園|基隆|三重|蘆洲|淡水|北投|士林|大同|中山|松山|信義|大安|萬華|中正|文山|內湖|南港|板橋|新莊|泰山|五股|林口|八里|汐止|中和|永和|土城|樹林|新店|三峽|龜山|蘆竹|中壢|平鎮)$")
 SHORT_LINE_CODE_FRAGMENT_RE = re.compile(r"^[A-Z]\s*[\u4e00-\u9fff]{1,2}$")
 
@@ -105,12 +109,22 @@ def strip_line_code_prefix(line: str) -> str:
     value = (line or "").strip()
     if value.upper().startswith("MW"):
         return value
+    value = LINE_CODE_TIME_PREFIX_RE.sub("", value, count=1).strip()
     return LINE_CODE_PREFIX_RE.sub("", value, count=1).strip()
+
+
+def is_reservation_header_only_line(line: str) -> bool:
+    compact = re.sub(r"\s+", "", line or "").strip("()（）")
+    if compact in {"尚未到轉發時間", "未到轉發時間"}:
+        return True
+    return bool(RESERVATION_HEADER_ONLY_RE.fullmatch(compact))
 
 
 def is_template_or_noise_line(line: str) -> bool:
     value = strip_line_code_prefix(strip_sender(line)).strip()
     if not value:
+        return True
+    if is_reservation_header_only_line(value):
         return True
     if ORDER_HEADER_RE.fullmatch(value):
         return True
@@ -140,7 +154,11 @@ def has_strong_address_hint(text: str) -> bool:
 
 def clean_place_candidate(value: str) -> str:
     value = strip_line_code_prefix(strip_sender(value or "")).strip()
+    value = re.sub(r"\[(?:P|D)_TAG\]", "", value)
+    value = re.sub(r"^(?:我要叫車|叫車|這裡上車|這裡下車)\s*", "", value).strip()
     value = re.sub(r"^[\]】）)\s]*(?:地點|地|點)[\]】）)\s:：]*", "", value).strip()
+    if is_reservation_header_only_line(value):
+        return ""
     value = value.strip("：: ●")
     return value
 

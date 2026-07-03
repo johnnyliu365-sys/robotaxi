@@ -24,6 +24,7 @@ FIELD_ALIASES = {
     "review_reason": "review_reason",
     "final_decision": "final_decision",
     "final_action": "final_action",
+    "c": "classification",
     "classification": "classification",
     "excerpt": "excerpt",
     "event": "event",

@@ -1,0 +1,124 @@
+name: robotaxi-b-machine
+
+services:
+  robotaxi-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rtx-helper/robotaxi-backend:local
+    container_name: robotaxi-api
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.onboarding.local
+        required: false
+    environment:
+      DB_NAME: /data/robotaxi_monitor.db
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./docker-data:/data
+    ports:
+      - "127.0.0.1:5000:5000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/healthz"]
+      interval: 60s
+      timeout: 8s
+      retries: 3
+      start_period: 20s
+
+  robotaxi-map:
+    image: rtx-helper/robotaxi-backend:local
+    container_name: robotaxi-map
+    restart: unless-stopped
+    depends_on:
+      robotaxi-api:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.onboarding.local
+        required: false
+    environment:
+      DB_NAME: /data/robotaxi_monitor.db
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./docker-data:/data:ro
+    ports:
+      - "127.0.0.1:5001:5001"
+    command: ["python", "Reciever_Read.py"]
+
+  onboarding-bot:
+    image: rtx-helper/robotaxi-backend:local
+    container_name: robotaxi-onboarding-bot
+    restart: unless-stopped
+    profiles:
+      - bot
+    depends_on:
+      robotaxi-api:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+      - path: .env.onboarding.local
+        required: false
+    environment:
+      DB_NAME: /data/robotaxi_monitor.db
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./docker-data:/data
+    command: ["python", "telegram_onboarding_bot.py"]
+
+  dispatch-bot:
+    build:
+      context: ../../dispatch_bot_saas
+      dockerfile: Dockerfile
+    image: dispatch-bot-saas:local
+    container_name: dispatch-bot-saas
+    restart: unless-stopped
+    env_file:
+      - path: ../../dispatch_bot_saas/line.env
+        required: false
+      - path: ../../dispatch_bot_saas/.env
+        required: false
+    environment:
+      LINE_WEBHOOK_HOST: "0.0.0.0"
+      LINE_WEBHOOK_PORT: "8080"
+      ALLOW_LEGACY_CALLBACK: "${ALLOW_LEGACY_CALLBACK:-false}"
+    volumes:
+      - ../../dispatch_bot_saas/data:/app/data
+      - ../../dispatch_bot_saas/reports:/app/reports
+      - ../../dispatch_bot_saas/config:/app/config
+      - ../../dispatch_bot_saas/tenants:/app/tenants:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8080/health', timeout=5).read()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  cloudflared-robotaxi-dev:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared-robotaxi-dev-b
+    restart: unless-stopped
+    depends_on:
+      robotaxi-api:
+        condition: service_started
+    command: tunnel --config /etc/cloudflared-config/robotaxi-dev-b.yml run
+    volumes:
+      - C:/Users/GameBoy/.cloudflared:/etc/cloudflared:ro
+      - ./docker/cloudflared:/etc/cloudflared-config:ro
+
+  cloudflared-dispatch:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared-dispatch-bot-saas
+    restart: unless-stopped
+    depends_on:
+      dispatch-bot:
+        condition: service_started
+    command: tunnel --config /etc/cloudflared-config/dispatch-bot-saas.yml run
+    volumes:
+      - C:/Users/GameBoy/.cloudflared:/etc/cloudflared:ro
+      - ./docker/cloudflared:/etc/cloudflared-config:ro

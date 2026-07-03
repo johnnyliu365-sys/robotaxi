@@ -268,11 +268,11 @@ class OrderParserTest {
 
         val result = OrderParser.parseNotificationMessage(raw).single()
 
-        assertEquals("missing_pickup", result.failureReason)
+        assertEquals(C_P0, result.failureReason)
         assertEquals("地址解析中...", result.pickup)
         assertEquals(EvidenceConfidence.NONE, result.pickupConfidence)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.PICKUP_MISSING))
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R1))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R9))
     }
 
     @Test
@@ -350,7 +350,7 @@ class OrderParserTest {
 
         val result = OrderParser.parseNotificationMessage(raw, groupName = "MW主群派單").single()
 
-        assertEquals("missing_pickup", result.failureReason)
+        assertEquals(C_P0, result.failureReason)
         assertEquals("地址解析中...", result.pickup)
     }
 
@@ -525,9 +525,9 @@ class OrderParserTest {
         assertTrue(result.isSuccess)
         assertEquals("錦州街麥當勞", result.pickup)
         assertEquals("三重", result.destination)
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_MISSING))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_LOW_CONFIDENCE))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R1))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R2))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R9))
     }
 
     @Test
@@ -543,9 +543,9 @@ class OrderParserTest {
         assertEquals("陶雞", result.pickup)
         assertEquals("萬華", result.destination)
         assertEquals("帶上樓900", result.remarks)
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_MISSING))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_LOW_CONFIDENCE))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R1))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R2))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R9))
         assertTrue(result.matchedRules.contains("raw_flow_pickup_to_destination"))
     }
 
@@ -582,15 +582,15 @@ class OrderParserTest {
         assertTrue(result.isSuccess)
         assertEquals("台北市忠孝東路四段205巷39號", result.pickup)
         assertEquals("桃園", result.destination)
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.NOTIFICATION_TRUNCATED))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R7))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R9))
     }
 
     @Test
     fun doesNotSucceedWhenOnlyDestinationExists() {
         val result = OrderParser.parseNotificationMessage("下車：台北市中山區民生東路一段77號").single()
 
-        assertEquals("missing_pickup", result.failureReason)
+        assertEquals(C_P0, result.failureReason)
         assertEquals("地址解析中...", result.pickup)
         assertEquals("台北市中山區民生東路一段77號", result.destination)
     }
@@ -936,9 +936,9 @@ class OrderParserTest {
         assertTrue(result.isSuccess)
         assertEquals("熊霸羊肉爐", result.pickup)
         assertEquals("淡水", result.destination)
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.PICKUP_MISSING))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.NOTIFICATION_TRUNCATED))
-        assertFalse(result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R1))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R7))
+        assertFalse(result.riskFlags.contains(OrderRiskFlag.R9))
     }
 
     @Test
@@ -1137,7 +1137,7 @@ class OrderParserTest {
     fun doesNotSucceedOnMalformedFleetCodeOnly() {
         val result = OrderParser.parseNotificationMessage("G 12:1").single()
 
-        assertEquals("missing_pickup", result.failureReason)
+        assertEquals(C_P0, result.failureReason)
         assertEquals("地址解析中...", result.pickup)
     }
 
@@ -1219,8 +1219,8 @@ class OrderParserTest {
         val debug = "remarks=${result.remarks}; risks=${result.riskFlags}; matched=${result.matchedRules}"
         assertTrue(debug, result.remarks.contains("中途"))
         assertTrue(debug, result.remarks.contains("板橋民生路三段325號"))
-        assertTrue(debug, !result.riskFlags.contains(OrderRiskFlag.INTEGRATED_SPLIT_RISK))
-        assertTrue(debug, !result.riskFlags.contains(OrderRiskFlag.MANUAL_REVIEW_REQUIRED))
+        assertTrue(debug, !result.riskFlags.contains(OrderRiskFlag.R8))
+        assertTrue(debug, !result.riskFlags.contains(OrderRiskFlag.R9))
     }
 
     @Test
@@ -1538,8 +1538,8 @@ class OrderParserTest {
         assertEquals(2, result.dropoffCandidates.size)
         assertEquals("淡水區中興里水源街一段82號", result.dropoffCandidates[0].text)
         assertEquals("公園居 淡水區中山北路二段189巷30號", result.dropoffCandidates[1].text)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.MULTI_DROPOFF))
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_UNGEOCODED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R6))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R5))
     }
 
     @Test
@@ -1630,7 +1630,7 @@ class OrderParserTest {
         assertEquals("1545", result.orderTime)
         assertEquals("三芝馬偕護專舊棟", result.pickup)
         assertEquals("", result.destination)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_MISSING))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R3))
     }
 
     @Test
@@ -1679,8 +1679,8 @@ class OrderParserTest {
         assertNull(result.failureReason)
         assertEquals("新莊區幸福路676號", result.pickup)
         assertEquals("", result.destination)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_MISSING))
-        assertTrue(!result.riskFlags.contains(OrderRiskFlag.NOTIFICATION_TRUNCATED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R3))
+        assertTrue(!result.riskFlags.contains(OrderRiskFlag.R7))
     }
 
     @Test
@@ -1697,8 +1697,8 @@ class OrderParserTest {
         assertNull(result.failureReason)
         assertEquals("板橋火車站", result.pickup)
         assertEquals("", result.destination)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_MISSING))
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.NOTIFICATION_TRUNCATED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R3))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R7))
     }
 
     @Test
@@ -1714,8 +1714,42 @@ class OrderParserTest {
         assertNull(result.failureReason)
         assertEquals("台北市大安區光復南路61", result.pickup)
         assertEquals("", result.destination)
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.DROPOFF_MISSING))
-        assertTrue(result.riskFlags.contains(OrderRiskFlag.NOTIFICATION_TRUNCATED))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R3))
+        assertTrue(result.riskFlags.contains(OrderRiskFlag.R7))
+    }
+
+    @Test
+    fun ignoresForwardingReservationHeaderAndParsesFleetTimedPickup() {
+        val result = OrderParser.parseNotificationMessage(
+            """
+            ⏰預約 06/26 18:30
+            (尚未到轉發時間)
+            k 1830 馬偕護專三芝校區新棟門口
+            [D_TAG]:淡水捷運站
+            備注:一個行李
+            """.trimIndent()
+        ).single()
+
+        assertNull(result.failureReason)
+        assertEquals("06/26 18:30", result.orderTime)
+        assertEquals("馬偕護專三芝校區新棟門口", result.pickup)
+        assertEquals("淡水捷運站", result.destination)
+    }
+
+    @Test
+    fun stripsFleetCodeJoinedToFourDigitTimeBeforePickup() {
+        val result = OrderParser.parseNotificationMessage(
+            """
+            ⏰預約 06/26 17:45
+            k1745 林口區湖南里文化三路二段211巷49號
+            [D_TAG]中山
+            """.trimIndent()
+        ).single()
+
+        assertNull(result.failureReason)
+        assertEquals("06/26 17:45", result.orderTime)
+        assertEquals("林口區湖南里文化三路二段211巷49號", result.pickup)
+        assertEquals("中山", result.destination)
     }
 
 }

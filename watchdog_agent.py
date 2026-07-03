@@ -9,11 +9,17 @@ import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+except Exception:
+    pass
+
 # --- 安全載入 dotenv ---
 try:
     from dotenv import load_dotenv
     load_dotenv()
-    load_dotenv(".env.agent.local", override=False)
+    load_dotenv(".env.agent.local", override=True)
 except ImportError:
     pass
 
