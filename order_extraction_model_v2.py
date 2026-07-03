@@ -146,6 +146,10 @@ class OrderExtractionModelV2:
         if self.is_no_order(raw):
             return []
 
+        blank_block_orders = self.extract_by_blank_line_blocks(raw, group)
+        if blank_block_orders:
+            return blank_block_orders
+
         data_rule_orders = self.extract_by_data_rules(raw, group)
         if data_rule_orders:
             return data_rule_orders
@@ -155,6 +159,27 @@ class OrderExtractionModelV2:
             return template_orders
 
         return self.extract_by_parser_fallback(raw, group)
+
+    def extract_by_blank_line_blocks(self, raw: str, group: str = "") -> list[ExtractedOrder]:
+        blocks = split_blank_order_blocks(raw)
+        if len(blocks) < 2:
+            return []
+
+        orders: list[ExtractedOrder] = []
+        for block in blocks:
+            block_orders = self.extract_by_data_rules(block, group)
+            if not block_orders:
+                block_orders = self.extract_by_learned_templates(block)
+            if len(block_orders) != 1:
+                return []
+            order = block_orders[0]
+            if not (order.pickup and order.dropoff):
+                return []
+            order.source = f"blank_block_{order.source}"
+            order.reason = "blank_line_complete_order_blocks"
+            orders.append(order)
+
+        return orders if len(orders) >= 2 else []
 
     def extract_by_data_rules(self, raw: str, group: str = "") -> list[ExtractedOrder]:
         rules = get_order_extraction_rules()
@@ -645,6 +670,13 @@ def _looks_like_route_endpoint(value: str, rules: OrderExtractionRules) -> bool:
 
 def split_lines(text: str) -> list[str]:
     return [line.strip() for line in re.split(r"\n+", str(text or "").replace("\r", "\n")) if line.strip()]
+
+
+def split_blank_order_blocks(text: str) -> list[str]:
+    normalized = str(text or "").replace("\r", "\n").strip()
+    if not normalized:
+        return []
+    return [block.strip() for block in re.split(r"\n\s*\n+", normalized) if block.strip()]
 
 
 def is_template_line(line: str) -> bool:

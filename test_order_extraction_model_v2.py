@@ -37,6 +37,15 @@ class OrderExtractionModelV2CasesTest(unittest.TestCase):
         self.assertEqual(order["pickup"], "龜山樂善三路62號")
         self.assertEqual(order["dropoff"], "東區統領")
 
+    def test_blank_line_separated_simple_orders_do_not_cross_merge(self):
+        raw = "林森北413號\n⬇️新店\n\n五股區成泰路一段126號\n⬇️蘆洲三民"
+        result = resolve_notification_model_first(raw, "🌈E.D天天 & D.H淡海🌊 & TR🎡主群🈲️聊", "")
+        self.assertEqual(result["order_count"], 2)
+        self.assertEqual(result["orders"][0]["pickup"], "林森北413號")
+        self.assertEqual(result["orders"][0]["dropoff"], "新店")
+        self.assertEqual(result["orders"][1]["pickup"], "五股區成泰路一段126號")
+        self.assertEqual(result["orders"][1]["dropoff"], "蘆洲三民")
+
 
     def test_pickup_address_continuation_stays_pickup(self):
         raw = "0300\n上車\n深坑北深路\n3段111號\n下車\n延平北路6段155巷30號"
