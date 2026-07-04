@@ -52,6 +52,7 @@ VERIFY_API_TOKEN = os.getenv("ONBOARDING_VERIFY_API_TOKEN", "").strip()
 VERIFY_STRICT = os.getenv("ONBOARDING_VERIFY_STRICT", "0").lower() in ("1", "true", "yes")
 TRIAL_DAYS = max(1, min(30, int(os.getenv("ONBOARDING_TRIAL_DAYS", "7"))))
 TEST_TOKEN_DAYS = max(1, min(365, int(os.getenv("ONBOARDING_TEST_TOKEN_DAYS", "14"))))
+FORMAL_TOKEN_DAYS = max(1, min(1095, int(os.getenv("ONBOARDING_FORMAL_TOKEN_DAYS", "180"))))
 
 PAYMENT_LAST5_RE = re.compile(r"^\d{5}$")
 AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4,32}$")
@@ -89,6 +90,33 @@ def now_text():
 def trial_expires_at_text(days=None):
     trial_days = TRIAL_DAYS if days is None else max(1, min(365, int(days)))
     return (datetime.now() + timedelta(days=trial_days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def expires_at_text(days):
+    valid_days = max(1, min(1095, int(days)))
+    return (datetime.now() + timedelta(days=valid_days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def formal_expires_at_text():
+    return expires_at_text(FORMAL_TOKEN_DAYS)
+
+
+def parse_db_datetime(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def extend_expires_at_text(current_expires_at, days):
+    valid_days = max(1, min(1095, int(days)))
+    base = datetime.now()
+    current = parse_db_datetime(current_expires_at)
+    if current and current > base:
+        base = current
+    return (base + timedelta(days=valid_days)).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def init_db():
@@ -536,6 +564,12 @@ def generate_token(conn):
     raise RuntimeError("Unable to generate unique token")
 
 
+def get_token_expires_at(token):
+    with get_db() as conn:
+        row = conn.execute("SELECT expires_at FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
+        return row["expires_at"] if row else ""
+
+
 def approve_application(app_id, reviewer_chat_id):
     now = now_text()
     with get_db() as conn:
@@ -550,9 +584,12 @@ def approve_application(app_id, reviewer_chat_id):
             return None, f"already_{app['status']}"
 
         token = generate_token(conn)
-        expires_at = None
+        expires_at = formal_expires_at_text()
         display_name = app["telegram_username"] or app["full_name"] or f"user_{app['telegram_user_id']}"
-        note = f"token_type=formal; telegram_user_id={app['telegram_user_id']}; payment_last5={app['payment_last5']}; application_id={app_id}"
+        note = (
+            f"token_type=formal; formal_days={FORMAL_TOKEN_DAYS}; formal_started_at={now}; "
+            f"telegram_user_id={app['telegram_user_id']}; payment_last5={app['payment_last5']}; application_id={app_id}"
+        )
         conn.execute("""INSERT INTO client_tokens
                      (auth_code, role, display_name, is_active, can_upload, can_debug, automation_enabled, observe_only, premium_enabled, expires_at, created_at, updated_at, note)
                      VALUES (?, 'driver', ?, 1, 1, 0, 1, 0, 0, ?, ?, ?, ?)""",
@@ -598,7 +635,7 @@ def approve_application_and_notify(app_id, reviewer_chat_id, intro=None):
     send_user_guides(
         app["telegram_chat_id"],
         token,
-        intro or "申請已核准。以下是測試 Token、APP 使用說明與 Google Maps API 申請教學。",
+        intro or "申請已核准。以下是正式 Token、APP 使用說明與 Google Maps API 申請教學。",
     )
     return token, status
 
@@ -618,7 +655,7 @@ def auto_approve_if_preapproved(app_id, payment_last5):
     token, status = approve_application_and_notify(
         app_id,
         owner_chat_id,
-        "申請資料已符合管理員預先核准的後五碼。以下是測試 Token、APP 使用說明與 Google Maps API 申請教學。",
+        "申請資料已符合管理員預先核准的後五碼。以下是正式 Token、APP 使用說明與 Google Maps API 申請教學。",
     )
     if token:
         notify_owner_text(
@@ -684,7 +721,7 @@ def revoke_token(token, reviewer_chat_id):
     if app:
         send_message(
             app["telegram_chat_id"],
-            "你的 Robotaxi 測試 Token 已由管理員註銷，APP 將無法繼續使用此 Token。\n"
+            "你的 Robotaxi Token 已由管理員註銷，APP 將無法繼續使用此 Token。\n"
             "若需要重新測試，請聯絡管理員重新核發 Token。",
             main_keyboard(),
         )
@@ -697,19 +734,30 @@ def mark_token_paid(token, reviewer_chat_id):
         return False, "token_format_invalid"
 
     now = now_text()
+    expires_at = formal_expires_at_text()
     with get_db() as conn:
         row = conn.execute("SELECT * FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
         if not row:
             return False, "token_not_found"
+        was_test = "token_type=test" in str(row["note"] or "")
         conn.execute("""UPDATE client_tokens
                      SET is_active = 1, can_upload = 1, automation_enabled = 1, observe_only = 0,
-                         premium_enabled = 1, expires_at = NULL, updated_at = ?,
+                         premium_enabled = 1, expires_at = ?, updated_at = ?,
                          note = COALESCE(note, '') || ?
-                     WHERE auth_code = ?""",
-                     (now, f"; paid_at={now}; paid_by={reviewer_chat_id}", token))
+                      WHERE auth_code = ?""",
+                     (
+                         expires_at,
+                         now,
+                         (
+                             f"; token_type=formal; formal_days={FORMAL_TOKEN_DAYS}; "
+                             f"formal_started_at={now}; paid_at={now}; paid_by={reviewer_chat_id}; "
+                             f"upgraded_from_test={1 if was_test else 0}"
+                         ),
+                         token,
+                     ))
         conn.execute("UPDATE client_devices SET is_active = 1 WHERE auth_code = ?", (token,))
         conn.commit()
-    return True, "paid"
+    return True, expires_at
 
 
 def set_token_premium(token, enabled, reviewer_chat_id):
@@ -733,24 +781,24 @@ def set_token_premium(token, enabled, reviewer_chat_id):
     return True, label
 
 
-def extend_token_trial(token, days, reviewer_chat_id):
+def extend_token_expiry(token, days, reviewer_chat_id):
     token = token.strip().upper()
     if not AUTH_CODE_RE.fullmatch(token):
         return False, "token_format_invalid"
 
     days = max(1, min(365, int(days)))
     now = now_text()
-    expires_at = trial_expires_at_text(days)
     with get_db() as conn:
         row = conn.execute("SELECT * FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
         if not row:
             return False, "token_not_found"
+        expires_at = extend_expires_at_text(row["expires_at"], days)
         conn.execute("""UPDATE client_tokens
                      SET is_active = 1, can_upload = 1, automation_enabled = 1, observe_only = 0,
                          expires_at = ?, updated_at = ?,
                          note = COALESCE(note, '') || ?
-                     WHERE auth_code = ?""",
-                     (expires_at, now, f"; trial_extended_days={days}; extended_at={now}; extended_by={reviewer_chat_id}", token))
+                      WHERE auth_code = ?""",
+                     (expires_at, now, f"; extended_days={days}; extended_at={now}; extended_by={reviewer_chat_id}", token))
         conn.execute("UPDATE client_devices SET is_active = 1 WHERE auth_code = ?", (token,))
         conn.commit()
     return True, expires_at
@@ -803,7 +851,7 @@ def reject_application(app_id, reviewer_chat_id):
 
 
 def guide_text(token=None):
-    token_line = f"\n你的測試 Token：{token}\n" if token else ""
+    token_line = f"\n你的 Token：{token}\n" if token else ""
     apk_line = f"\nAPK 下載：{APK_DOWNLOAD_URL}\n" if APK_DOWNLOAD_URL else "\nAPK 下載連結尚未設定，請等管理員提供。\n"
     guide = read_driver_guide()
     return f"{token_line}{apk_line}\n{guide}"
@@ -814,7 +862,7 @@ def read_driver_guide():
         return DRIVER_GUIDE_PATH.read_text(encoding="utf-8").strip()
     return (
         "Robotaxi 測試 APP 使用者指南\n\n"
-        "請先準備 Android 手機、Telegram 帳號、測試 Token、Google 帳號、"
+        "請先準備 Android 手機、Telegram 帳號、Token、Google 帳號、"
         "信用卡或可網路刷卡的簽帳卡、Google Maps API Key、LINE 群組名稱、"
         "此群組車卡與派單員顯示名稱。"
     )
@@ -913,7 +961,7 @@ def handle_payment_last5(user, chat_id, text):
     notify_owner_application(app_id)
     send_message(
         chat_id,
-        "已收到申請，狀態為 pending。\n管理員確認後，機器人會把測試 Token 傳給你。",
+        "已收到申請，狀態為 pending。\n管理員確認後，機器人會把正式 Token 傳給你。",
         main_keyboard(),
     )
 
@@ -929,7 +977,7 @@ def handle_status(user, chat_id):
         f"驗證狀態：{app['verify_status'] or '(none)'}"
     )
     if app["issued_token"]:
-        text += f"\n測試 Token：{app['issued_token']}"
+        text += f"\nToken：{app['issued_token']}"
     send_message(chat_id, text, main_keyboard())
 
 
@@ -1015,11 +1063,13 @@ def handle_owner_command(user, chat_id, text):
         payment_last5 = approve_match.group(1)
         token, status = approve_by_last5(payment_last5, chat_id)
         if token:
+            expires_at = get_token_expires_at(token)
             send_message(
                 chat_id,
-                "已核准申請並產生 Token\n\n"
+                "已核准申請並產生正式 Token\n\n"
                 f"後五碼: {payment_last5}\n"
                 f"Token: {token}\n"
+                f"expires_at: {expires_at or '(未設定)'}\n"
                 f"狀態: {status}\n\n"
                 "此後五碼已移除；下一位申請者需重新輸入 Approve 後五碼。",
             )
@@ -1058,7 +1108,9 @@ def handle_owner_command(user, chat_id, text):
                 chat_id,
                 "Token 已轉為付費正式使用\n\n"
                 f"Token: {token}\n"
-                "expires_at 已清除，使用權限已啟用。",
+                f"expires_at: {status}\n"
+                f"formal_days: {FORMAL_TOKEN_DAYS}\n"
+                "測試 Token 若已存在，已從此刻升級為正式 Token 並開始計有效期。",
             )
         else:
             send_message(chat_id, f"Paid failed: {status}")
@@ -1088,12 +1140,13 @@ def handle_owner_command(user, chat_id, text):
     if extend_match:
         token = extend_match.group(1).upper()
         days = int(extend_match.group(2))
-        ok, status = extend_token_trial(token, days, chat_id)
+        ok, status = extend_token_expiry(token, days, chat_id)
         if ok:
             send_message(
                 chat_id,
-                "Token 試用期限已延長\n\n"
+                "Token 期限已延長\n\n"
                 f"Token: {token}\n"
+                f"added_days: {days}\n"
                 f"expires_at: {status}",
             )
         else:
@@ -1185,11 +1238,12 @@ def handle_callback(callback):
         if not token:
             answer_callback(callback_id, f"無法核准：{status}")
             return
+        expires_at = get_token_expires_at(token)
         with get_db() as conn:
             app = conn.execute("SELECT * FROM bot_applications WHERE id = ?", (app_id,)).fetchone()
-        send_user_guides(app["telegram_chat_id"], token, "申請已核准。以下是測試 Token、APP 使用說明與 Google Maps API 申請教學。")
-        answer_callback(callback_id, "已核准並產生 Token")
-        edit_message(chat_id, message_id, f"申請 ID {app_id} 已核准\nToken: {token}")
+        send_user_guides(app["telegram_chat_id"], token, "申請已核准。以下是正式 Token、APP 使用說明與 Google Maps API 申請教學。")
+        answer_callback(callback_id, "已核准並產生正式 Token")
+        edit_message(chat_id, message_id, f"申請 ID {app_id} 已核准\nToken: {token}\nexpires_at: {expires_at or '(未設定)'}")
     else:
         app, status = reject_application(app_id, chat_id)
         if not app:
