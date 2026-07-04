@@ -58,7 +58,8 @@ PAYMENT_LAST5_RE = re.compile(r"^\d{5}$")
 AUTH_CODE_RE = re.compile(r"^[A-Z0-9]{4,32}$")
 OWNER_TEST_TOKEN_RE = re.compile(r"^/?testtoken(?:\s+(.{1,80}))?$", re.IGNORECASE)
 OWNER_APPROVE_RE = re.compile(r"^/?approve\s+(\d{5})$", re.IGNORECASE)
-OWNER_DELETE_RE = re.compile(r"^/?(?:delete|revoke)(?:\s+|\()([A-Z0-9]{4,32})\)?$", re.IGNORECASE)
+OWNER_REVOKE_RE = re.compile(r"^/?revoke(?:\s+|\()([A-Z0-9]{4,32})\)?$", re.IGNORECASE)
+OWNER_DELETE_RE = re.compile(r"^/?delete(?:\s+|\()([A-Z0-9]{4,32})\)?$", re.IGNORECASE)
 OWNER_PAID_RE = re.compile(r"^/?paid\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
 OWNER_PRO_RE = re.compile(r"^/?(?:pro|premium)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
 OWNER_BASIC_RE = re.compile(r"^/?(?:basic|unpro)\s+([A-Z0-9]{4,32})$", re.IGNORECASE)
@@ -181,6 +182,26 @@ def init_db():
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
             note TEXT
         )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS blocked_auth_codes (
+            auth_code TEXT PRIMARY KEY,
+            reason TEXT,
+            first_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            last_ip TEXT,
+            hit_count INTEGER DEFAULT 1,
+            note TEXT
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS token_security_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            auth_code TEXT,
+            device_uid TEXT,
+            ip TEXT,
+            event_type TEXT,
+            endpoint TEXT,
+            method TEXT,
+            message TEXT,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )""")
         token_cols = [
             ("automation_enabled", "INTEGER DEFAULT 1"),
             ("observe_only", "INTEGER DEFAULT 0"),
@@ -193,6 +214,7 @@ def init_db():
         conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_app_user_status ON bot_applications (telegram_user_id, status)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_app_status_created ON bot_applications (status, created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_bot_app_last5_status ON bot_applications (payment_last5, status)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_token_security_events_auth ON token_security_events (auth_code, created_at)")
         conn.commit()
 
 
@@ -550,7 +572,12 @@ def latest_application_for_user(user_id):
 
 
 def token_exists(conn, token):
-    return conn.execute("SELECT 1 FROM client_tokens WHERE auth_code = ?", (token,)).fetchone() is not None
+    if conn.execute("SELECT 1 FROM client_tokens WHERE auth_code = ?", (token,)).fetchone() is not None:
+        return True
+    try:
+        return conn.execute("SELECT 1 FROM blocked_auth_codes WHERE auth_code = ?", (token,)).fetchone() is not None
+    except sqlite3.OperationalError:
+        return False
 
 
 def generate_token(conn):
@@ -726,6 +753,78 @@ def revoke_token(token, reviewer_chat_id):
             main_keyboard(),
         )
     return True, "revoked"
+
+
+def revoke_token_binding(token, reviewer_chat_id):
+    token = token.strip().upper()
+    if not AUTH_CODE_RE.fullmatch(token):
+        return False, "token_format_invalid"
+
+    now = now_text()
+    with get_db() as conn:
+        row = conn.execute("SELECT auth_code FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
+        if not row:
+            return False, "token_not_found"
+        conn.execute("""UPDATE client_tokens
+                     SET updated_at = ?,
+                         note = COALESCE(note, '') || ?
+                     WHERE auth_code = ?""",
+                     (now, f"; uid_binding_revoked_at={now}; uid_binding_revoked_by={reviewer_chat_id}", token))
+        conn.execute("DELETE FROM client_devices WHERE auth_code = ?", (token,))
+        conn.execute("""INSERT INTO token_security_events
+                     (auth_code, event_type, message, created_at)
+                     VALUES (?, 'uid_binding_revoked', ?, CURRENT_TIMESTAMP)""",
+                     (token, f"revoked_by={reviewer_chat_id}"))
+        conn.commit()
+    return True, "binding_revoked"
+
+
+def delete_token(token, reviewer_chat_id):
+    token = token.strip().upper()
+    if not AUTH_CODE_RE.fullmatch(token):
+        return False, "token_format_invalid"
+
+    now = now_text()
+    with get_db() as conn:
+        row = conn.execute("SELECT auth_code FROM client_tokens WHERE auth_code = ?", (token,)).fetchone()
+        if not row:
+            blocked = conn.execute("SELECT 1 FROM blocked_auth_codes WHERE auth_code = ?", (token,)).fetchone()
+            return (True, "already_blocked") if blocked else (False, "token_not_found")
+        conn.execute("""UPDATE client_tokens
+                     SET is_active = 0, can_upload = 0, automation_enabled = 0, observe_only = 1,
+                         premium_enabled = 0, updated_at = ?,
+                         note = COALESCE(note, '') || ?
+                     WHERE auth_code = ?""",
+                     (now, f"; deleted_at={now}; deleted_by={reviewer_chat_id}", token))
+        conn.execute("DELETE FROM client_devices WHERE auth_code = ?", (token,))
+        conn.execute("""INSERT INTO blocked_auth_codes
+                     (auth_code, reason, first_seen_at, last_seen_at, hit_count, note)
+                     VALUES (?, 'owner_delete', ?, ?, 1, ?)
+                     ON CONFLICT(auth_code) DO UPDATE SET
+                         reason = excluded.reason,
+                         last_seen_at = excluded.last_seen_at,
+                         hit_count = blocked_auth_codes.hit_count + 1,
+                         note = COALESCE(blocked_auth_codes.note, '') || '; ' || excluded.note""",
+                     (token, now, now, f"deleted_by={reviewer_chat_id}"))
+        conn.execute("""INSERT INTO token_security_events
+                     (auth_code, event_type, message, created_at)
+                     VALUES (?, 'token_deleted', ?, CURRENT_TIMESTAMP)""",
+                     (token, f"deleted_by={reviewer_chat_id}"))
+        conn.execute("""UPDATE bot_applications
+                     SET status = 'deleted', updated_at = ?, reviewer_chat_id = ?,
+                         note = COALESCE(note, '') || ?
+                     WHERE issued_token = ?""",
+                     (now, str(reviewer_chat_id), f"; token_deleted_at={now}", token))
+        app = conn.execute("SELECT telegram_chat_id FROM bot_applications WHERE issued_token = ?", (token,)).fetchone()
+        conn.commit()
+
+    if app:
+        send_message(
+            app["telegram_chat_id"],
+            "Robotaxi Token 已永久停用。\n\n此 Token 已解除裝置綁定並加入後端封鎖清單，無法再連線使用。",
+            main_keyboard(),
+        )
+    return True, "deleted"
 
 
 def mark_token_paid(token, reviewer_chat_id):
@@ -1084,10 +1183,25 @@ def handle_owner_command(user, chat_id, text):
             send_message(chat_id, f"Approve 失敗：{status}")
         return True
 
+    revoke_match = OWNER_REVOKE_RE.fullmatch(text.strip())
+    if revoke_match:
+        token = revoke_match.group(1).upper()
+        ok, status = revoke_token_binding(token, chat_id)
+        if ok:
+            send_message(
+                chat_id,
+                "Token UID binding revoked\n\n"
+                f"Token: {token}\n"
+                "Result: device UID binding removed; token remains valid if active and can bind again.",
+            )
+        else:
+            send_message(chat_id, f"Revoke failed: {status}")
+        return True
+
     delete_match = OWNER_DELETE_RE.fullmatch(text.strip())
     if delete_match:
         token = delete_match.group(1).upper()
-        ok, status = revoke_token(token, chat_id)
+        ok, status = delete_token(token, chat_id)
         if ok:
             send_message(
                 chat_id,
