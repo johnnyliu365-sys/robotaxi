@@ -2154,7 +2154,6 @@ object OrderRepository {
 
     fun refreshFatOrderCoordinates(candidates: List<CapturedOrder>) {
         if (!isPremiumFeatureEnabled()) return
-        val now = System.currentTimeMillis()
         if (fatGeocodeRequestedAtByOrderId.size > 500) fatGeocodeRequestedAtByOrderId.clear()
 
         candidates
@@ -2166,14 +2165,33 @@ object OrderRepository {
                     it.destination.isNotBlank() &&
                     (it.lat == null || it.lng == null || it.dropoffLat == null || it.dropoffLng == null)
             }
-            .take(20)
-            .forEach { order ->
-                val lastRequestedAt = fatGeocodeRequestedAtByOrderId[order.id] ?: 0L
-                if (now - lastRequestedAt < 300_000L) return@forEach
-                fatGeocodeRequestedAtByOrderId[order.id] = now
-                prefetchLocalPickupCoordinate(order, allowGoogle = true)
-                prefetchLocalDropoffCoordinate(order, allowGoogle = true)
-            }
+            .take(60)
+            .forEach { prefetchFatOrderCoordinatesIfNeeded(it) }
+    }
+
+    private fun prefetchSubmittedOrderCoordinates(order: CapturedOrder) {
+        if (isPremiumFeatureEnabled() && hasReliableFatOrderText(order)) {
+            prefetchFatOrderCoordinatesIfNeeded(order)
+            return
+        }
+        prefetchLocalPickupCoordinate(order)
+        prefetchLocalDropoffCoordinate(order)
+    }
+
+    private fun prefetchFatOrderCoordinatesIfNeeded(order: CapturedOrder) {
+        if (!isPremiumFeatureEnabled()) return
+        if (!hasReliableFatOrderText(order)) return
+        if (order.lat != null && order.lng != null && order.dropoffLat != null && order.dropoffLng != null) return
+        val now = System.currentTimeMillis()
+        val lastRequestedAt = fatGeocodeRequestedAtByOrderId[order.id] ?: 0L
+        if (now - lastRequestedAt < 300_000L) return
+        fatGeocodeRequestedAtByOrderId[order.id] = now
+        if (order.lat == null || order.lng == null) {
+            prefetchLocalPickupCoordinate(order, allowGoogle = true)
+        }
+        if (order.dropoffLat == null || order.dropoffLng == null) {
+            prefetchLocalDropoffCoordinate(order, allowGoogle = true)
+        }
     }
 
     fun refreshHomecomingDropoffCoordinates(candidates: List<CapturedOrder>) {
@@ -2490,8 +2508,7 @@ object OrderRepository {
                 recordGridShown(order)
                 if (isMonitoringActive && shouldSubmitOrderToServer(order)) {
                     sendOrderToServer(order)
-                    prefetchLocalPickupCoordinate(order)
-                    prefetchLocalDropoffCoordinate(order)
+                    prefetchSubmittedOrderCoordinates(order)
                 }
             }
             return
@@ -2501,8 +2518,7 @@ object OrderRepository {
         recordGridShown(order)
         if (isMonitoringActive && shouldSubmitOrderToServer(order)) {
             sendOrderToServer(order)
-            prefetchLocalPickupCoordinate(order)
-            prefetchLocalDropoffCoordinate(order)
+            prefetchSubmittedOrderCoordinates(order)
         }
         if (orders.size > 150) orders.removeAt(orders.size - 1)
     }
