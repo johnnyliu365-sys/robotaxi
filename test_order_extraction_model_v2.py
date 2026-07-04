@@ -46,6 +46,37 @@ class OrderExtractionModelV2CasesTest(unittest.TestCase):
         self.assertEqual(result["orders"][1]["pickup"], "五股區成泰路一段126號")
         self.assertEqual(result["orders"][1]["dropoff"], "蘆洲三民")
 
+    def test_blank_line_integrated_orders_ignore_truncated_tail(self):
+        raw = (
+            "南京東路三段217號\n"
+            "⬇️泰山\n\n"
+            "士林福港街210巷17弄12號\n"
+            "⬇️淡水\n\n"
+            "五股區成泰路一段126"
+        )
+        result = resolve_notification_model_first(raw, "🌈E.D天天 & D.H淡海🌊 & TR🎡主群🈲️聊", "")
+        self.assertEqual(result["order_count"], 2)
+        self.assertEqual(result["orders"][0]["pickup"], "南京東路三段217號")
+        self.assertEqual(result["orders"][0]["dropoff"], "泰山")
+        self.assertEqual(result["orders"][1]["pickup"], "士林福港街210巷17弄12號")
+        self.assertEqual(result["orders"][1]["dropoff"], "淡水")
+
+    def test_car_says_is_not_split_into_pickup_dropoff(self):
+        raw = (
+            "MW市區單\n"
+            "—————————\n"
+            "Line名字：烏鴉\n"
+            "時間：現在\n"
+            "上車●台北市中山北路一段135巷32號\n"
+            "目地：車上說\n"
+            "日期：現在"
+        )
+        result = resolve_notification_model_first(raw, "🈲MW主群派單🈲聊天收回訊息", "")
+        self.assertEqual(result["order_count"], 1)
+        order = result["orders"][0]
+        self.assertEqual(order["pickup"], "台北市中山北路一段135巷32號")
+        self.assertEqual(order["dropoff"], "")
+
 
     def test_pickup_address_continuation_stays_pickup(self):
         raw = "0300\n上車\n深坑北深路\n3段111號\n下車\n延平北路6段155巷30號"

@@ -11,6 +11,11 @@ from order_extraction_rules import OrderExtractionRules, get_order_extraction_ru
 
 
 DEFAULT_CORRECTIONS = Path("data") / "order_extraction" / "corrections_20260630_user_review.jsonl"
+UNKNOWN_DROPOFF_VALUES = {
+    "\u8eca\u4e0a\u8aaa",
+    "\u8eca\u4e0a\u8b1b",
+    "\u4e0a\u8eca\u8aaa",
+}
 
 NO_ORDER_TEXT_RE = re.compile(
     r"(?:"
@@ -174,6 +179,11 @@ class OrderExtractionModelV2:
                 return []
             order = block_orders[0]
             if not (order.pickup and order.dropoff):
+                # Integrated messages can end with a truncated pickup-only
+                # block. Preserve complete earlier blocks instead of falling
+                # back to a cross-block first-pickup/last-dropoff parse.
+                if orders and order.pickup and not order.dropoff:
+                    continue
                 return []
             order.source = f"blank_block_{order.source}"
             order.reason = "blank_line_complete_order_blocks"
@@ -252,6 +262,13 @@ class OrderExtractionModelV2:
             dropoff_value, label_used = _extract_data_label_value(line_for_fields, rules.dropoff_labels)
             if dropoff_value is not None:
                 value = rules.clean_value(dropoff_value)
+                if _is_unknown_dropoff(value):
+                    _append_remark(current, value)
+                    if current.get("pickup"):
+                        _append_working_order(orders, current)
+                        current = _new_working_order()
+                    mode = ""
+                    continue
                 if value:
                     current["dropoff"] = value
                 if trailing_remark:
@@ -445,6 +462,10 @@ def _append_remark(order: dict[str, str], value: str) -> None:
 def _append_working_order(target: list[ExtractedOrder], order: dict[str, str]) -> None:
     pickup = str(order.get("pickup") or "").strip()
     dropoff = str(order.get("dropoff") or "").strip()
+    remarks = str(order.get("remarks") or "").strip()
+    if _is_unknown_dropoff(dropoff):
+        remarks = " / ".join(part for part in [remarks, dropoff] if part)
+        dropoff = ""
     if not pickup and not dropoff:
         return
     confidence = 0.91 if pickup and dropoff else 0.79
@@ -453,7 +474,7 @@ def _append_working_order(target: list[ExtractedOrder], order: dict[str, str]) -
             pickup=pickup,
             dropoff=dropoff,
             time=str(order.get("time") or "").strip(),
-            remarks=str(order.get("remarks") or "").strip(),
+            remarks=remarks,
             confidence=confidence,
             source="data_rules",
             reason="hot_reload_order_extraction_rules",
@@ -558,6 +579,8 @@ def _extract_data_dual_labels(line: str, rules: OrderExtractionRules) -> tuple[s
     pickup_positions: list[tuple[int, str]] = []
     dropoff_positions: list[tuple[int, str]] = []
     for label in rules.pickup_labels:
+        if label in {"上"}:
+            continue
         pos = text.find(label)
         if pos >= 0:
             pickup_positions.append((pos, label))
@@ -592,18 +615,24 @@ def _split_data_inline_route(line: str, rules: OrderExtractionRules) -> tuple[st
     if arrow_down:
         pickup = rules.clean_value(arrow_down.group(1))
         dropoff = rules.clean_value(arrow_down.group(2))
+        if _is_unknown_dropoff(dropoff):
+            return pickup, ""
         if pickup or dropoff:
             return pickup, dropoff
     match = re.match(r"(.+?)(?:下車|下车|下)\s*(.+)$", text)
     if match:
         pickup = rules.clean_value(match.group(1))
         dropoff = rules.clean_value(match.group(2))
+        if _is_unknown_dropoff(dropoff):
+            return pickup, ""
         if pickup and dropoff and (rules.looks_like_place(pickup) or rules.looks_like_place(dropoff)):
             return pickup, dropoff
     inline_to = re.match(r"(.+?)(?:到|去|前往|至)\s*(.+)$", text)
     if inline_to:
         pickup = rules.clean_value(inline_to.group(1))
         dropoff = rules.clean_value(inline_to.group(2))
+        if _is_unknown_dropoff(dropoff):
+            return pickup, ""
         if pickup and dropoff and rules.looks_like_place(pickup) and _looks_like_route_endpoint(dropoff, rules):
             return pickup, dropoff
     trailing_pickup = re.match(r"(.+?)(?:上車|乘車)$", text)
@@ -615,9 +644,16 @@ def _split_data_inline_route(line: str, rules: OrderExtractionRules) -> tuple[st
     if arrow:
         pickup = rules.clean_value(arrow.group(1))
         dropoff = rules.clean_value(arrow.group(2))
+        if _is_unknown_dropoff(dropoff):
+            return pickup, ""
         if pickup or dropoff:
             return pickup, dropoff
     return "", ""
+
+
+def _is_unknown_dropoff(value: str) -> bool:
+    compact = re.sub(r"\s+", "", str(value or ""))
+    return compact in UNKNOWN_DROPOFF_VALUES
 
 
 def _split_trailing_inline_remark(value: str) -> tuple[str, str]:
