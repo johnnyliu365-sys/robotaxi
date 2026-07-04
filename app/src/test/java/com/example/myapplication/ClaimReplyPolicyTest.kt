@@ -10,18 +10,30 @@ class ClaimReplyPolicyTest {
         pickup: String,
         dropoff: String = "",
         orderTime: String = "",
-        fullContent: String = ""
+        fullContent: String = "",
+        groupName: String = "測試群",
+        timestamp: Long = 1L
     ): CapturedOrder {
         return CapturedOrder(
             id = "claim-test-${pickup.hashCode()}-${dropoff.hashCode()}",
-            groupName = "測試群",
+            groupName = groupName,
             dispatcher = "派單員",
             fullContent = fullContent.ifBlank { "上車:$pickup\n下車:$dropoff\n時間:$orderTime" },
             roadName = pickup,
             destination = dropoff,
             orderTime = orderTime,
-            timestamp = 1L
+            timestamp = timestamp
         )
+    }
+
+    private fun withActiveOrders(vararg activeOrders: CapturedOrder, block: () -> Unit) {
+        OrderRepository.orders.clear()
+        OrderRepository.orders.addAll(activeOrders)
+        try {
+            block()
+        } finally {
+            OrderRepository.orders.clear()
+        }
     }
 
     private fun tpeMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long {
@@ -37,23 +49,61 @@ class ClaimReplyPolicyTest {
     }
 
     @Test
-    fun claimBaseUsesContiguousPickupRoadAndDropoffDistrict() {
+    fun claimBaseUsesPickupRoadOnlyWhenNoSameGroupPickupCollision() {
         val order = order(
             pickup = "忠孝東路四段201號",
             dropoff = "新北市淡水區中正路一段1號"
         )
 
-        assertEquals("忠孝東淡水", OrderRepository.buildClaimPayloadBase(order))
+        assertEquals("忠孝", OrderRepository.buildClaimPayloadBase(order))
     }
 
     @Test
-    fun claimBaseKeepsThirdDirectionalRoadChar() {
+    fun claimBaseUsesTwoCharRoadStem() {
         val order = order(
             pickup = "台北市中山區中山北路一段83巷9號",
             dropoff = "台北市信義區市府路1號"
         )
 
-        assertEquals("中山北信義", OrderRepository.buildClaimPayloadBase(order))
+        assertEquals("中山", OrderRepository.buildClaimPayloadBase(order))
+    }
+
+    @Test
+    fun claimBaseAddsDropoffWhenSameGroupPickupKeywordCollides() {
+        val order = order(
+            pickup = "忠孝東路四段201號",
+            dropoff = "新北市淡水區中正路一段1號",
+            timestamp = 100_000L
+        )
+        val other = order(
+            pickup = "忠孝東路四段270號",
+            dropoff = "台北市中山區民生東路一段77號",
+            timestamp = 101_000L
+        )
+
+        withActiveOrders(order, other) {
+            assertEquals("忠孝淡水", OrderRepository.buildClaimPayloadBase(order))
+        }
+    }
+
+    @Test
+    fun claimBaseIgnoresPickupCollisionOutsideSameGroup() {
+        val order = order(
+            pickup = "中山北路一段83巷9號",
+            dropoff = "信義區市府路1號",
+            groupName = "測試群A",
+            timestamp = 100_000L
+        )
+        val other = order(
+            pickup = "中山路100號",
+            dropoff = "淡水區",
+            groupName = "測試群B",
+            timestamp = 101_000L
+        )
+
+        withActiveOrders(order, other) {
+            assertEquals("中山", OrderRepository.buildClaimPayloadBase(order))
+        }
     }
 
     @Test
@@ -67,14 +117,14 @@ class ClaimReplyPolicyTest {
     fun claimBaseUsesContiguousLandmarkKeyword() {
         val order = order(pickup = "四季之旅", dropoff = "卓訓德診所")
 
-        assertEquals("四季卓訓", OrderRepository.buildClaimPayloadBase(order))
+        assertEquals("四季", OrderRepository.buildClaimPayloadBase(order))
     }
 
     @Test
     fun claimBaseUsesLatinAndStationLandmarkKeyword() {
         val order = order(pickup = "ATT UNIQLO", dropoff = "台北車站")
 
-        assertEquals("ATT車站", OrderRepository.buildClaimPayloadBase(order))
+        assertEquals("ATT", OrderRepository.buildClaimPayloadBase(order))
     }
 
     @Test

@@ -264,6 +264,7 @@ object OrderRepository {
     const val T2 = 20
     private const val NEARBY_REFRESH_INTERVAL_MS = 60_000L
     private const val NEARBY_REFRESH_MOVE_KM = 0.5
+    private const val CLAIM_PICKUP_COLLISION_WINDOW_MS = 20 * 60_000L
 
     var authCode by mutableStateOf("")
     var deviceUid by mutableStateOf("")
@@ -596,13 +597,17 @@ object OrderRepository {
     }
 
     fun buildClaimPayloadBase(order: CapturedOrder): String {
-        val pickup = claimPickupKeyword(order.roadName)
+        val pickup = claimPickupKeywordForOrder(order)
+        if (pickup.isBlank()) return order.roadName.trim().take(32)
+
+        val needsDropoff = hasSameGroupPickupKeywordCollision(order, pickup)
+        if (!needsDropoff) return pickup.take(32)
+
         val dropoff = claimDropoffKeyword(order.destination)
+            .ifBlank { claimDropoffKeyword(order.fullContent) }
         return listOf(pickup, dropoff)
             .filter { it.isNotBlank() }
             .joinToString("")
-            .ifBlank { claimPickupKeyword(order.fullContent) }
-            .ifBlank { order.roadName.trim().take(32) }
             .take(32)
     }
 
@@ -653,6 +658,32 @@ object OrderRepository {
             ?: extractRoadKeyword(text)
             ?: extractLandmarkKeyword(text)
             ?: ""
+    }
+
+    private fun claimPickupKeywordForOrder(order: CapturedOrder): String {
+        return claimPickupKeyword(order.roadName)
+            .ifBlank { claimPickupKeyword(order.fullContent) }
+    }
+
+    private fun hasSameGroupPickupKeywordCollision(order: CapturedOrder, pickupKeyword: String): Boolean {
+        if (pickupKeyword.isBlank()) return false
+        val referenceAt = if (order.timestamp > 0L) order.timestamp else System.currentTimeMillis()
+        return orders.toList().any { candidate ->
+            if (candidate.id == order.id) return@any false
+            if (candidate.groupName != order.groupName) return@any false
+            if (!isWithinClaimCollisionWindow(candidate.timestamp, referenceAt)) return@any false
+            claimPickupKeywordForOrder(candidate) == pickupKeyword
+        }
+    }
+
+    private fun isWithinClaimCollisionWindow(candidateAt: Long, referenceAt: Long): Boolean {
+        if (candidateAt <= 0L || referenceAt <= 0L) return false
+        val delta = if (candidateAt >= referenceAt) {
+            candidateAt - referenceAt
+        } else {
+            referenceAt - candidateAt
+        }
+        return delta <= CLAIM_PICKUP_COLLISION_WINDOW_MS
     }
 
     private fun etaMinutesToReplyText(etaMinutes: Int): String {
@@ -715,8 +746,7 @@ object OrderRepository {
             .replace(Regex("(大道|路|街).*$"), "")
             .filter { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
         if (stem.length < 2) return stem
-        val useThree = stem.length >= 3 && stem[2] in setOf('東', '西', '南', '北', '中')
-        return stem.take(if (useThree) 3 else 2)
+        return stem.take(2)
     }
 
     private fun firstHanChars(raw: String, count: Int): String {
