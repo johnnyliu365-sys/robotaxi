@@ -126,6 +126,54 @@ class OrderExtractionModelV2CasesTest(unittest.TestCase):
         self.assertEqual(order["dropoff"], "文新路30號 / 林森北路85巷77號")
         self.assertEqual(order["remarks"], "")
 
+    def test_integrated_bare_pickup_arrow_orders_do_not_cross_merge(self):
+        raw = (
+            "淡水長興街43巷12號\n"
+            "⬇️台北\n\n"
+            "北投區立賢路295號\n"
+            "⬇️萬華區開封街二段75號\n"
+            "3位，有盆栽需要立放\n\n"
+            "17:00\n"
+            "汐止區福德一路86巷34號\n"
+            "⬇️忠孝東路四段170巷6弄12號\n"
+            "✔️最短里程 使用乘車券"
+        )
+        result = resolve_notification_model_first(raw, "🌈E.D天天 & D.H淡海🌊 & TR🎡主群🈲️聊", "")
+        self.assertEqual(result["order_count"], 3)
+        self.assertEqual(result["orders"][0]["pickup"], "淡水長興街43巷12號")
+        self.assertEqual(result["orders"][0]["dropoff"], "台北")
+        self.assertEqual(result["orders"][1]["pickup"], "北投區立賢路295號")
+        self.assertEqual(result["orders"][1]["dropoff"], "萬華區開封街二段75號")
+        self.assertEqual(result["orders"][1]["remarks"], "3位，有盆栽需要立放")
+        self.assertEqual(result["orders"][2]["order_time"], "17:00")
+        self.assertEqual(result["orders"][2]["pickup"], "汐止區福德一路86巷34號")
+        self.assertEqual(result["orders"][2]["dropoff"], "忠孝東路四段170巷6弄12號")
+        self.assertEqual(result["orders"][2]["remarks"], "✔️最短里程 使用乘車券")
+
+    def test_backend_integrated_bare_pickup_arrow_orders_do_not_cross_merge(self):
+        raw = (
+            "淡水長興街43巷12號\n"
+            "⬇️台北\n\n"
+            "北投區立賢路295號\n"
+            "⬇️萬華區開封街二段75號\n"
+            "3位，有盆栽需要立放\n\n"
+            "17:00\n"
+            "汐止區福德一路86巷34號\n"
+            "⬇️忠孝東路四段170巷6弄12號\n"
+            "✔️最短里程 使用乘車券"
+        )
+        result = resolve_notification(raw, "🌈E.D天天 & D.H淡海🌊 & TR🎡主群🈲️聊", "")
+        self.assertEqual(result["order_count"], 3)
+        self.assertEqual(result["orders"][0]["pickup"], "淡水長興街43巷12號")
+        self.assertEqual(result["orders"][0]["dropoff"], "台北")
+        self.assertEqual(result["orders"][1]["pickup"], "北投區立賢路295號")
+        self.assertEqual(result["orders"][1]["dropoff"], "萬華區開封街二段75號")
+        self.assertEqual(result["orders"][1]["remarks"], "3位，有盆栽需要立放")
+        self.assertEqual(result["orders"][2]["order_time"], "17:00")
+        self.assertEqual(result["orders"][2]["pickup"], "汐止區福德一路86巷34號")
+        self.assertEqual(result["orders"][2]["dropoff"], "忠孝東路四段170巷6弄12號")
+        self.assertEqual(result["orders"][2]["remarks"], "✔️最短里程 使用乘車券")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,7 +47,8 @@ COMPLETE_ADDRESS_RE = re.compile(r"(?:路|街|巷|弄|大道|段).{0,24}\d+(?:�
 PLACE_HINT_RE = re.compile(
     r"(?:區|市|縣|路|街|巷|弄|號|段|站|機場|桃機|T1|T2|高鐵|醫院|診所|商工|學校|飯店|hotel|Hotel|HOTEL|KTV|好樂迪|錢櫃|SOGO|sogo|捷運|7-11|萊爾富|全家|統一|百貨|廣場|公園)"
 )
-REMARK_RE = re.compile(r"(?:費用|金額|客下|暫下|匯款|轉帳|平台|陪聊天|行李|代墊|買票|高鐵票|備註|優惠|現金|\$\s*\d+|\d+\s*[／/]\s*\d+)")
+REMARK_RE = re.compile(r"(?:費用|金額|客下|暫下|匯款|轉帳|平台|陪聊天|行李|代墊|買票|高鐵票|備註|優惠|乘車券|最短里程|現金|\$\s*\d+|\d+\s*[／/]\s*\d+)")
+PASSENGER_OR_CARGO_RE = re.compile(r"(?:\d+\s*(?:人|位)|人數|行李|嬰兒|兒童|輪椅|寵物|盆栽|立放|貨物|物件)")
 ROUTE_TO_RE = re.compile(r"^(?:先到|再到|到|至)\s*(.+)$")
 ADDRESS_CONTINUATION_RE = re.compile(
     r"^(?:[一二三四五六七八九十\d]+段)?\s*\d+(?:之\d+)?(?:號|号|巷|弄)"
@@ -247,7 +248,7 @@ def extract_remarks(text: str) -> str:
             continue
         if re.fullmatch(r"\d{1,2}/\d{1,2}\s*(?:[01]?\d|2[0-3])[:：]?[0-5]\d", line):
             continue
-        if REMARK_RE.search(line):
+        if REMARK_RE.search(line) or PASSENGER_OR_CARGO_RE.search(line):
             cleaned = line.strip()
             if cleaned and cleaned not in remarks:
                 remarks.append(cleaned)
@@ -256,6 +257,12 @@ def extract_remarks(text: str) -> str:
 
 def split_candidate_blocks(text: str) -> list[str]:
     cleaned = clean_text(text) if ParserResult is not None else normalize_space(text).replace(" ", "\n")
+    blank_blocks = [block.strip() for block in re.split(r"\n\s*\n+", cleaned) if block.strip()]
+    if len(blank_blocks) >= 2:
+        route_like_blocks = [block for block in blank_blocks if is_blank_block_complete_route(block)]
+        if len(route_like_blocks) >= 2 and len(route_like_blocks) == len(blank_blocks):
+            return route_like_blocks
+
     lines = split_lines(cleaned) if ParserResult is not None else [x.strip() for x in cleaned.splitlines() if x.strip()]
     blocks: list[list[str]] = []
     current: list[str] = []
@@ -295,6 +302,36 @@ def split_candidate_blocks(text: str) -> list[str]:
         if any(line_has_address(x) or line_has_place_hint(x) or ORDER_CUE_RE.search(x) for x in block)
     ]
     return result or [text]
+
+
+def is_blank_block_complete_route(block: str) -> bool:
+    lines = split_lines(block) if ParserResult is not None else [x.strip() for x in block.splitlines() if x.strip()]
+    if len(lines) < 2:
+        return False
+    dropoff_index = -1
+    for index, line in enumerate(lines):
+        if D_LABEL_RE.search(strip_sender_prefix(line)):
+            dropoff_index = index
+            break
+    if dropoff_index <= 0:
+        return False
+    before_dropoff = lines[:dropoff_index]
+    pickup_label_seen = any(P_LABEL_RE.search(strip_sender_prefix(line)) for line in before_dropoff)
+    pickup_place_seen = any(
+        line_has_place_hint(clean_field_value(strip_sender_prefix(line)))
+        for line in before_dropoff
+        if not TIME_ONLY_RE.fullmatch(strip_sender_prefix(line))
+    )
+    dropoff_line = strip_sender_prefix(lines[dropoff_index])
+    dropoff_value = clean_field_value(D_LABEL_RE.sub("", dropoff_line, count=1))
+    trailing_dropoff_seen = bool(dropoff_value and looks_like_route_endpoint(dropoff_value))
+    if not trailing_dropoff_seen:
+        trailing_dropoff_seen = any(
+            looks_like_route_endpoint(clean_field_value(strip_sender_prefix(line)))
+            for line in lines[dropoff_index + 1 :]
+            if not FIELD_STOP_RE.search(strip_sender_prefix(line))
+        )
+    return bool((pickup_label_seen or pickup_place_seen) and trailing_dropoff_seen)
 
 
 def direct_label_extract(text: str) -> tuple[str, str]:
