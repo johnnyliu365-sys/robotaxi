@@ -1,0 +1,61 @@
+# 01 — B-machine Watchdog Owner Command and Heartbeat Authentication
+
+- **Ticket ID:** RTX-WATCHDOG-SECURITY-001
+- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Specification:** SPEC-RTX-WATCHDOG-SECURITY-001
+- **Change record:** RCL-2026-08-03-008
+- **Current owner:** wayfinder-spec
+- **Implementation owner:** To be assigned only after approval and master
+  integration
+
+## Objective
+
+Make B-machine watchdog inbound control and heartbeat updates fail closed,
+while preserving outbound alert and local fallback behavior.
+
+## Implementation scope after approval
+
+- Add explicit, documented operator-identity authorization before command
+  dispatch in `watchdog_agent.py`.
+- Require a configured, matching heartbeat secret before accepting a remote
+  heartbeat liveness update.
+- Add focused tests for accepted and rejected paths using mocks/fakes.
+- Update only directly related watchdog configuration documentation.
+
+## Explicitly prohibited
+
+- Do not alter Android accessibility or automatic order-send behavior.
+- Do not alter A-machine `watch_dog.py`.
+- Do not alter Logic Engine behavior, its `v12` artifact name, or its correct
+  13-dimensional tensor output.
+- Do not place production credentials in source, tests, fixtures, logs,
+  commits, or documentation.
+- Do not change deployment state, external provider settings, or master as
+  part of this ticket.
+
+## TDD verification matrix
+
+| Test ID | Red behavior to demonstrate | Green behavior |
+| --- | --- | --- |
+| WD-CMD-001 | An unconfigured Telegram sender can trigger a command. | The update is ignored with no control side effect. |
+| WD-CMD-002 | A configured owner cannot complete a valid command. | The owner can invoke each supported command. |
+| WD-CMD-003 | Authorization is coupled to the outbound alert chat. | Authorization uses the documented operator identity. |
+| WD-HB-001 | An unauthenticated heartbeat updates liveness. | Missing secret configuration or supplied secret rejects the report. |
+| WD-HB-002 | A mismatched secret updates liveness. | Only a matching configured secret updates liveness. |
+| WD-OPS-001 | Disabling inbound control breaks alerts/fallback. | Alerts and fallback remain functional. |
+
+## Completion evidence
+
+Before handoff, the implementer must provide:
+
+1. test commands and passing output for this ticket's focused tests;
+2. applicable regression results and any environment blocker;
+3. a CodeReview.md-compliant review conclusion; and
+4. confirmation that no real process, network, Telegram, or secret was used
+   in automated tests.
+
+## Handoff gate
+
+Project-owner approval is recorded on 2026-08-03 and this ticket is now on
+master. Implementation may begin only in the separate Implementation worktree,
+within this ticket's stated scope and exclusions.

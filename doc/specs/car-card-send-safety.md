@@ -1,0 +1,76 @@
+# Car-Card Send Safety: Confirmed ETA and Hold Gate
+
+- **SPEC ID:** SPEC-RTX-AUTO-SAFETY-001
+- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Owner:** Project owner
+- **Prepared by:** wayfinder-spec
+- **Date:** 2026-08-03 Asia/Taipei
+- **Change record:** RCL-2026-08-03-011
+
+## Problem
+
+The Android automation first attempts to send an ETA reply and then schedules
+the group-specific car card. Source review found that car-card scheduling is
+not conditional on the ETA click succeeding. It also found that the delayed
+car-card path does not re-evaluate debug mode and active manual-review hold,
+despite the runtime policy explicitly prohibiting car-card sends while a hold
+is active.
+
+## Proposed contract
+
+1. Automatic car-card handling may start only after the immediate ETA send
+   action has been confirmed as clicked.
+2. Before any delayed automatic car-card paste or send click, all of the
+   following must be true at that time: server automation is allowed, debug
+   mode is off, and no active manual-review hold exists.
+3. A failed ETA click, debug mode, a newly active hold, or revoked server
+   automation must stop automatic car-card processing and must not click the
+   LINE send button.
+4. Stopping automatic car-card processing must preserve the existing manual
+   review / task-finalization behavior and leave an auditable, non-sensitive
+   result. It must not send a fallback car card.
+5. When all guards hold, the current configured group-specific car-card
+   behavior remains unchanged.
+
+## Scope
+
+Included:
+
+- Android `OrderAccessibilityService` car-card send decision seam;
+- a focused, strongly typed pure decision gate or equivalent testable seam;
+- focused Android JVM unit tests; and
+- directly related runtime-policy wording only if needed for precision.
+
+Excluded:
+
+- parser, group selection, dispatcher mention, coordinate, ETA, and fallback
+  semantics;
+- Logic Engine behavior, correct 13-dimensional tensor content, `.npy` output,
+  and `v12` artifact name;
+- all backend, watchdog, deployment, production LINE, or external-provider
+  behavior.
+
+## Acceptance criteria
+
+| ID | Requirement |
+| --- | --- |
+| AUTO-CARD-001 | An ETA send attempt that does not click successfully cannot paste or send a car card automatically. |
+| AUTO-CARD-002 | A newly active review hold blocks automatic car-card paste and send at every delayed boundary. |
+| AUTO-CARD-003 | Debug mode blocks automatic car-card paste and send at every delayed boundary. |
+| AUTO-CARD-004 | Revoked server automation permission blocks automatic car-card paste and send at every delayed boundary. |
+| AUTO-CARD-005 | A fully authorized, non-debug, non-held flow with confirmed ETA send retains the current group-specific car-card sequence. |
+| AUTO-CARD-TEST-001 | Focused JVM tests cover each accepted/rejected gate result without Android accessibility actions or real LINE interaction. |
+
+## Verification and handoff
+
+The implementation must first create characterization tests for the decision
+gate, then make the smallest integration change in the accessibility service.
+No test may call Android accessibility actions, paste a real car card, launch
+LINE, or send a message. The Android unit-test task and any SDK/CI blocker must
+be recorded in the ticket handoff.
+
+## Approval record
+
+Approved by the project owner on 2026-08-03 Asia/Taipei. This authorizes only
+the stated ticket scope in the separate Implementation worktree; every listed
+exclusion remains unapproved.
