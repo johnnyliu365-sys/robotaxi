@@ -45,6 +45,18 @@ and while all current automatic-send safeguards remain true.
 | AUTO-CARD-004 | Revoked server authorization still permits paste/send. | Revoked permission rejects each delayed effect. |
 | AUTO-CARD-005 | A valid normal success flow is blocked. | The configured group-specific car-card flow remains allowed. |
 
+## CodeReview §2.1 defect matrix (part of TDD design)
+
+| # | Defect class | Required TDD or CR evidence |
+| --- | --- | --- |
+| 1 | Path-prefix mismatch | N/A: this ticket adds no URI, file, or route decision. CR records the A2 accessibility callback entry points inspected. |
+| 2 | null / empty string / array | TDD supplies no-card, empty-card, whitespace-card, empty-group, and absent optional state through the pure gate boundary; Kotlin non-null inputs must not silently become valid effects. |
+| 3 | Authorization bypass | TDD covers direct ETA-click failure and each delayed callback after hold/debug/server permission changes; CR traces every car-card send call from the Android accessibility composition entry. |
+| 4 | Token format / comparison | N/A: no credential is parsed or compared in this ticket. |
+| 5 | Error-code consistency | TDD asserts each rejected gate yields one documented held/stopped audit reason and never reports automatic car-card success. |
+| 6 | Exception propagation | TDD keeps the pure gate side-effect-free and asserts rejected decisions do not invoke accessibility actions when lookup/paste/send dependencies are unavailable. |
+| 7 | Test coverage matches description | CR maps `AUTO-CARD-001` through `AUTO-CARD-005` one-to-one to tests and verifies a reversed gate condition turns the relevant test red. |
+
 ## Completion evidence
 
 Before handoff, the implementer must provide:

@@ -1,7 +1,7 @@
 # Requirement Change Log
 
 > This master approval ledger contains only the tickets explicitly approved by
-> the project owner on 2026-08-03. It does not import unapproved wayfinder
+> the project owner on 2026-08-03 and 2026-08-04. It does not import unapproved wayfinder
 > proposals or unrelated branch history.
 
 ## RCL-2026-08-03-008 — B-machine watchdog control and heartbeat boundary
@@ -28,6 +28,20 @@
   `RTX-MAP-ACCESS-001`.
 - **Exclusions:** Android automation, watchdogs, Logic Engine feature/tensor
   behavior, production data, and rollout.
+
+## RCL-2026-08-03-010 — Logic Engine required B access-token configuration
+
+- **Status:** Approved — implementation authorization is limited to
+  `RTX-LOGIC-CONFIG-001`.
+- **Approval:** Project owner, 2026-08-04 Asia/Taipei.
+- **Decision:** B access requires explicit configuration; no credential-like
+  source fallback is allowed, and missing configuration fails closed before an
+  authenticated internal request.
+- **Specification / ticket:** `SPEC-RTX-LOGIC-CONFIG-001` /
+  `RTX-LOGIC-CONFIG-001`.
+- **Exclusions:** Logic Engine coordinates, feature/model behavior, correct
+  13-dimensional tensor content, `.npy` output, `v12` artifact name, rollout,
+  and real credential rotation.
 
 ## RCL-2026-08-03-011 — Car-card send safety
 
@@ -64,3 +78,16 @@
   `RTX-RUNTIME-AUTH-001`.
 - **Exclusions:** Runtime model/repository algorithms, tenant filtering,
   Android, watchdogs, Logic Engine, production data, and deployment state.
+
+## RCL-2026-08-03-014 — Backend process-log redaction
+
+- **Status:** Approved — implementation authorization is limited to
+  `RTX-LOG-PRIVACY-001`.
+- **Approval:** Project owner, 2026-08-04 Asia/Taipei.
+- **Decision:** Backend process logs must redact client identity, exact
+  location, credentials, and unbounded decoded client text while preserving
+  safe operational diagnostics.
+- **Specification / ticket:** `SPEC-RTX-LOG-PRIVACY-001` /
+  `RTX-LOG-PRIVACY-001`.
+- **Exclusions:** Database schema/data/retention, API responses, Android,
+  Logic Engine behavior, deployment logging sinks, and real production logs.

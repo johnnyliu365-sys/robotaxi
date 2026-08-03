@@ -41,6 +41,18 @@ read endpoint to trigger global runtime reconciliation.
 | RUNTIME-AUTH-003 | A developer/admin `sweep=1` call can no longer finalize. | It retains current authorized sweep behavior. |
 | RUNTIME-AUTH-004 | The role guard changes row filtering or response data. | Existing tenant filtering and response shape are preserved. |
 
+## CodeReview §2.1 defect matrix (part of TDD design)
+
+| # | Defect class | Required TDD or CR evidence |
+| --- | --- | --- |
+| 1 | Path-prefix mismatch | N/A: this ticket changes a role guard on a fixed route, not prefix/path matching. CR checks the registered runtime-state route and sibling active-orders route. |
+| 2 | null / empty string / array | TDD covers missing, empty, whitespace, invalid, and repeated `sweep` query values plus absent group/tenant optional filters. |
+| 3 | Authorization bypass | TDD proves a driver cannot invoke global finalization directly or through query variations while developer/admin can; CR traces all registered runtime sweep entry points from `Reciever.py`. |
+| 4 | Token format / comparison | N/A: existing client-binding token parsing/comparison is not changed by this ticket; tests use the existing bound-client seam only. |
+| 5 | Error-code consistency | TDD requires driver sweep rejection to retain the documented non-mutating response shape/reason and preserves normal tenant-scoped read results. |
+| 6 | Exception propagation | TDD injects a runtime-service failure for an authorized sweep and asserts the controlled route response, no implicit success, and no driver-side service call. |
+| 7 | Test coverage matches description | CR maps `RUNTIME-AUTH-001` through `RUNTIME-AUTH-004` to tests and verifies a removed role guard turns the driver-sweep test red. |
+
 ## Completion evidence
 
 Before handoff, the implementer must provide:

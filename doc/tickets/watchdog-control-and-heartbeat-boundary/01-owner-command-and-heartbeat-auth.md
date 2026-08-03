@@ -44,6 +44,18 @@ while preserving outbound alert and local fallback behavior.
 | WD-HB-002 | A mismatched secret updates liveness. | Only a matching configured secret updates liveness. |
 | WD-OPS-001 | Disabling inbound control breaks alerts/fallback. | Alerts and fallback remain functional. |
 
+## CodeReview §2.1 defect matrix (part of TDD design)
+
+| # | Defect class | Required TDD or CR evidence |
+| --- | --- | --- |
+| 1 | Path-prefix mismatch | TDD exercises exact heartbeat path, extra-suffix, trailing slash, case variation, URL encoding, `..`, and empty path; CR confirms the listener registers only the documented path. |
+| 2 | null / empty string / array | TDD covers missing update fields, missing/empty/whitespace secret, empty JSON object, and malformed heartbeat body without a liveness update. |
+| 3 | Authorization bypass | TDD covers unconfigured sender, configured sender, absent/mismatched heartbeat secret, and indirect local fallback; CR enumerates Telegram command and HTTP heartbeat entries from the watchdog main loop. |
+| 4 | Token format / comparison | TDD covers empty, whitespace, overlong, and non-ASCII test secrets plus a source assertion that heartbeat-secret comparison uses a constant-time primitive. |
+| 5 | Error-code consistency | TDD requires the same documented `403` response shape/reason for remote heartbeat credential rejection and no privileged command side effect for rejected Telegram updates. |
+| 6 | Exception propagation | TDD injects malformed `getUpdates` data, invalid JSON, and transport failure; the watchdog remains running and never updates liveness or executes a command accidentally. |
+| 7 | Test coverage matches description | CR maps every `WD-*` acceptance rule to a focused test and verifies that removing the authorization gate makes the corresponding test fail. |
+
 ## Completion evidence
 
 Before handoff, the implementer must provide:

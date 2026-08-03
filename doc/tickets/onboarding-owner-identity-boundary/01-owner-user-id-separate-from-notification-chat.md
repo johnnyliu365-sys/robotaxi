@@ -42,6 +42,18 @@ client-token operations; notification chat routing remains notification-only.
 | BOT-AUTH-004 | Missing owner-user configuration permits privileged startup. | Startup validation fails closed without sensitive output. |
 | BOT-AUTH-005 | Separating auth breaks notification routing. | Synthetic notification routing remains independent. |
 
+## CodeReview §2.1 defect matrix (part of TDD design)
+
+| # | Defect class | Required TDD or CR evidence |
+| --- | --- | --- |
+| 1 | Path-prefix mismatch | N/A: no path-based routing is changed. CR records the command/callback dispatch entries inspected instead. |
+| 2 | null / empty string / array | TDD covers missing sender, missing chat, empty/whitespace owner-user configuration, empty owner list, and malformed callback/message objects. |
+| 3 | Authorization bypass | TDD covers direct owner command, callback, notification-group member, configured notification chat with unconfigured user, and authorized owner user; CR traces both command and callback dispatch paths. |
+| 4 | Token format / comparison | N/A: this ticket does not parse or compare bearer tokens; existing issued-token behavior is explicitly excluded. |
+| 5 | Error-code consistency | TDD requires denied command/callback and missing-owner configuration to produce documented, non-sensitive rejection/status behavior without distinguishing protected records. |
+| 6 | Exception propagation | TDD injects malformed updates and mocked Telegram transport errors, asserting poll processing remains controlled and does not grant capability after an exception. |
+| 7 | Test coverage matches description | CR maps `BOT-AUTH-001` through `BOT-AUTH-005` to tests and verifies a chat-ID authorization fallback makes the rejection test red. |
+
 ## Completion evidence
 
 Before handoff, the implementer must provide:

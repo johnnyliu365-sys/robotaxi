@@ -45,6 +45,18 @@ make local-only Docker publication compatible with the map process binding.
 | MAP-CONTAINER-001 | The container port has no listener reachable through its container interface. | The compose map service sets an explicit container-reachable bind. |
 | MAP-CONTAINER-002 | A default compose map port publishes to all host interfaces. | Every supported compose file publishes 5001 on host loopback only. |
 
+## CodeReview §2.1 defect matrix (part of TDD design)
+
+| # | Defect class | Required TDD or CR evidence |
+| --- | --- | --- |
+| 1 | Path-prefix mismatch | TDD tests exact `/map` and `/api/v1/map_data`, extra suffix, trailing slash, case variation, URL encoding, `..`, and empty path; CR checks Flask route registration. |
+| 2 | null / empty string / array | TDD covers absent, empty, whitespace, repeated/empty token query values, and empty configured token set. |
+| 3 | Authorization bypass | TDD proves neither map page, data API, rendered template, nor compose-exposed path returns usable data/token to an unauthorised request; CR traces both page and API paths. |
+| 4 | Token format / comparison | TDD covers whitespace, case, overlong, and non-ASCII synthetic tokens; source assertions require configured bearer-token comparison to use the approved constant-time helper. |
+| 5 | Error-code consistency | TDD requires absent and invalid token requests to receive the same documented authorization status/body without disclosing whether a token exists. |
+| 6 | Exception propagation | TDD injects missing database/configuration and malformed query values; the response remains controlled and contains no token or stack trace. |
+| 7 | Test coverage matches description | CR maps `MAP-AUTH-*` and `MAP-CONTAINER-*` to Flask/compose tests and checks that bypassing page authorization makes a test red. |
+
 ## Completion evidence
 
 Before handoff, the implementer must provide:
