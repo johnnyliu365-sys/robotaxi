@@ -28,12 +28,12 @@
 
 ## Execution gate
 
-Implementation may begin only from this approved master baseline in the
-separate Implementation worktree, one ticket at a time. Before code changes,
-the assigned implementer records that ticket as in progress here. A ticket may
-advance only after its TDD evidence, smoke test, ticket code review, commit,
-and handoff evidence are recorded here in accordance with `Workflow.md` and
-`CodeReview.md`.
+Implementation cannot begin until the project owner assigns an Implementation
+owner for one ticket. After assignment, that owner starts from this approved
+master baseline in the separate Implementation worktree and records the ticket
+as in progress here before code changes. A ticket may advance only after its
+TDD evidence, smoke test, ticket code review, commit, and handoff evidence are
+recorded here in accordance with `Workflow.md` and `CodeReview.md`.
 
 The Logic Engine ticket must preserve the existing coordinates-to-city/time/
 tide behavior, the correct 13-dimensional tensor content, `.npy` output, and
@@ -43,13 +43,13 @@ the `v12` artifact name.
 
 | Order | Ticket | Formal ticket | Approval | Implementation state | Next owner |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `RTX-AUTO-SAFETY-001` | `doc/tickets/car-card-send-safety/01-confirmed-eta-and-hold-gate.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 3 | `RTX-ONBOARDING-AUTH-001` | `doc/tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 4 | `RTX-RUNTIME-AUTH-001` | `doc/tickets/runtime-order-state-sweep-role-boundary/01-developer-role-required-for-global-sweep.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 5 | `RTX-MAP-ACCESS-001` | `doc/tickets/map-viewer-access-and-container-boundary/01-map-token-and-local-container-binding.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 6 | `RTX-LOG-PRIVACY-001` | `doc/tickets/backend-process-log-redaction/01-redact-client-identity-and-location.md` | Approved 2026-08-04 | Not started | Implementation worktree |
-| 7 | `RTX-LOGIC-CONFIG-001` | `doc/tickets/logic-engine-required-b-access-token/01-required-token-without-algorithm-change.md` | Approved 2026-08-04 | Not started | Implementation worktree |
+| 1 | `RTX-AUTO-SAFETY-001` | `doc/tickets/car-card-send-safety/01-confirmed-eta-and-hold-gate.md` | Approved 2026-08-03 | Not started — owner unassigned | Unassigned Implementation owner |
+| 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Approved 2026-08-03 | Not started — owner unassigned | Unassigned Implementation owner |
+| 3 | `RTX-ONBOARDING-AUTH-001` | `doc/tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md` | Approved 2026-08-03 | Not started — owner unassigned | Unassigned Implementation owner |
+| 4 | `RTX-RUNTIME-AUTH-001` | `doc/tickets/runtime-order-state-sweep-role-boundary/01-developer-role-required-for-global-sweep.md` | Approved 2026-08-03 | Not started — owner unassigned | Unassigned Implementation owner |
+| 5 | `RTX-MAP-ACCESS-001` | `doc/tickets/map-viewer-access-and-container-boundary/01-map-token-and-local-container-binding.md` | Approved 2026-08-03 | Not started — owner unassigned | Unassigned Implementation owner |
+| 6 | `RTX-LOG-PRIVACY-001` | `doc/tickets/backend-process-log-redaction/01-redact-client-identity-and-location.md` | Approved 2026-08-04 | Not started — owner unassigned | Unassigned Implementation owner |
+| 7 | `RTX-LOGIC-CONFIG-001` | `doc/tickets/logic-engine-required-b-access-token/01-required-token-without-algorithm-change.md` | Approved 2026-08-04 | Not started — owner unassigned | Unassigned Implementation owner |
 
 ## Per-ticket completion entry
 
@@ -61,4 +61,5 @@ For each ticket, append one entry containing:
 3. Smoke-test and ticket-review result, with any review record location.
 4. Handoff state and the next ticket decision.
 
-No completion entry exists yet: implementation has not begun.
+No TDD execution, smoke-test, review, commit, or handoff entry exists yet:
+implementation has not begun and no Implementation owner is assigned.
