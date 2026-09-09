@@ -63,3 +63,9 @@ For each ticket, append one entry containing:
 
 No TDD execution, smoke-test, review, commit, or handoff entry exists yet:
 implementation has not begun.
+
+## Pending ticket approval
+
+`SPEC-RTX-WATCHDOG-NETWORK-001` is approved. Its replacement ticket,
+`RTX-WATCHDOG-NETWORK-001`, is planned and cannot begin TDD or implementation
+until the project owner explicitly approves that ticket.

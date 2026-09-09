@@ -1,7 +1,7 @@
 # B-machine Watchdog: Local Network Only
 
 - **SPEC ID:** SPEC-RTX-WATCHDOG-NETWORK-001
-- **Status:** PENDING_PROJECT_OWNER_APPROVAL
+- **Status:** APPROVED — project-owner approval recorded 2026-09-09 Asia/Taipei
 - **Owner:** Project owner
 - **Prepared by:** wayfinder-spec
 - **Date:** 2026-09-09 Asia/Taipei
@@ -100,5 +100,6 @@ change is authorized by this specification.
 
 ## Approval record
 
-Pending project-owner approval. On approval, create one replacement vertical
-ticket with a complete TDD matrix before modifying source or tests.
+Approved by the project owner on 2026-09-09 Asia/Taipei. This authorizes
+creation of the replacement ticket only. Source and test changes remain
+prohibited until that ticket is explicitly approved.
