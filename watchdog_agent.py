@@ -1,430 +1,607 @@
+"""B-machine watchdog for local network recovery and outbound alerts only."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import Enum
+import math
+import os
+import platform
+import re
 import subprocess
 import time
-import os
+
 import requests
-import sys
-import platform
-import json
-import threading
-from datetime import datetime
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
-except Exception:
-    pass
 
-# --- 安全載入 dotenv ---
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-    load_dotenv(".env.agent.local", override=True)
-except ImportError:
-    pass
+DEFAULT_CHECK_INTERVAL_SECONDS = 300
+DEFAULT_RECOVERY_COOLDOWN_SECONDS = 900
+DEFAULT_FAILURES_BEFORE_RECOVERY = 2
+DEFAULT_TEST_URLS = ("https://www.google.com", "https://api.telegram.org")
+RECOVERY_COMMAND_TIMEOUT_SECONDS = 30
+NETWORK_REQUEST_TIMEOUT_SECONDS = 5
+TELEGRAM_REQUEST_TIMEOUT_SECONDS = 5
+SAFE_SERVICE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
 
-# --- 配置 ---
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
-TARGET_SCRIPT = "logic_engine.py"
-REPORT_QUEUE = "reports_to_tg.txt"
-CHECK_INTERVAL = 15
-SLAVE_HEARTBEAT_FILE = os.getenv("SLAVE_HEARTBEAT_FILE", "watchdog_heartbeat.json")
-SLAVE_HEARTBEAT_ENABLED = os.getenv("SLAVE_HEARTBEAT_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off")
-SLAVE_HEARTBEAT_HOST = os.getenv("SLAVE_HEARTBEAT_HOST", "0.0.0.0").strip()
-SLAVE_HEARTBEAT_PORT = int(os.getenv("SLAVE_HEARTBEAT_PORT", "8765"))
-SLAVE_HEARTBEAT_PATH = os.getenv("SLAVE_HEARTBEAT_PATH", "/watchdog_heartbeat").strip()
-SLAVE_HEARTBEAT_TIMEOUT = int(os.getenv("SLAVE_HEARTBEAT_TIMEOUT", "2400"))
-SLAVE_HEARTBEAT_ALERT_COOLDOWN = int(os.getenv("SLAVE_HEARTBEAT_ALERT_COOLDOWN", "1800"))
-SLAVE_HEARTBEAT_SECRET = os.getenv("SLAVE_HEARTBEAT_SECRET", "").strip()
-NET_CHECK_INTERVAL = int(os.getenv("NET_CHECK_INTERVAL", "300"))  # 預設 5 分鐘檢測一次網路
-NET_RECOVERY_COOLDOWN = int(os.getenv("NET_RECOVERY_COOLDOWN", "900"))
-NET_FAILURES_BEFORE_RECOVERY = int(os.getenv("NET_FAILURES_BEFORE_RECOVERY", "2"))
-NETWORK_TEST_URLS = [
-    url.strip()
-    for url in os.getenv("NETWORK_TEST_URLS", "https://www.google.com,https://api.telegram.org").split(",")
-    if url.strip()
-]
-NETWORK_ADAPTER_NAME = os.getenv("NETWORK_ADAPTER_NAME", "").strip()
-WIFI_PROFILE_NAME = os.getenv("WIFI_PROFILE_NAME", "").strip()
-ALLOW_NETWORK_ADAPTER_RESET = os.getenv("ALLOW_NETWORK_ADAPTER_RESET", "0").lower() in ("1", "true", "yes")
-NETWORK_RESTART_SERVICES = [
-    service.strip()
-    for service in os.getenv("NETWORK_RESTART_SERVICES", "").split(",")
-    if service.strip()
-]
-slave_heartbeat_lock = threading.Lock()
-slave_heartbeat_state = {
-    "last_seen": None,
-    "last_payload": None,
-    "last_file_mtime": 0,
-    "missing_alert_active": False,
-    "last_alert_at": 0,
-}
 
-def send_tg_msg(message):
-    if not TOKEN or not CHAT_ID:
-        print(f"[Console Log] {message}")
-        return False
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
+class NetworkHealth(str, Enum):
+    """The only network-health states that the local watchdog can retain."""
+
+    ONLINE = "online"
+    OFFLINE = "offline"
+
+
+class NetworkCycleIssue(str, Enum):
+    """A sanitized diagnostic for the most recent non-successful cycle path."""
+
+    NONE = "none"
+    PROBE_FAILED = "probe_failed"
+    RECOVERY_FAILED = "recovery_failed"
+    CLOCK_FAILED = "clock_failed"
+    NOTIFIER_FAILED = "notifier_failed"
+
+
+class NetworkAlertKind(str, Enum):
+    """Finite outbound-alert outcomes emitted by the local network loop."""
+
+    OUTAGE_DETECTED = "outage_detected"
+    NETWORK_RESTORED = "network_restored"
+    RECOVERY_STARTED = "recovery_started"
+    RECOVERY_SUCCEEDED = "recovery_succeeded"
+    RECOVERY_FAILED = "recovery_failed"
+    PROBE_FAILED = "probe_failed"
+    CLOCK_FAILED = "clock_failed"
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkAlert:
+    """A safe outbound alert; it carries no credentials or raw provider output."""
+
+    kind: NetworkAlertKind
+    failure_count: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, NetworkAlertKind):
+            raise TypeError("kind must be a NetworkAlertKind")
+        if type(self.failure_count) is not int or self.failure_count < 0:
+            raise ValueError("failure_count must be a non-negative integer")
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkWatchdogConfig:
+    """Normalized local configuration that is safe to pass into a cycle."""
+
+    check_interval_seconds: int
+    recovery_cooldown_seconds: int
+    failures_before_recovery: int
+    test_urls: tuple[str, ...]
+    adapter_name: str | None
+    wifi_profile_name: str | None
+    allow_adapter_reset: bool
+    restart_services: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("check_interval_seconds", self.check_interval_seconds),
+            ("recovery_cooldown_seconds", self.recovery_cooldown_seconds),
+            ("failures_before_recovery", self.failures_before_recovery),
+        ):
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+
+        if not isinstance(self.test_urls, tuple) or not self.test_urls:
+            raise ValueError("test_urls must be a non-empty tuple")
+        normalized_urls: list[str] = []
+        for url in self.test_urls:
+            if type(url) is not str or not url.strip():
+                raise ValueError("each test URL must be a non-empty string")
+            normalized_urls.append(url.strip())
+
+        normalized_adapter = _normalize_optional_text(self.adapter_name, "adapter_name")
+        normalized_wifi_profile = _normalize_optional_text(
+            self.wifi_profile_name, "wifi_profile_name"
+        )
+        if type(self.allow_adapter_reset) is not bool:
+            raise TypeError("allow_adapter_reset must be a bool")
+        if not isinstance(self.restart_services, tuple):
+            raise TypeError("restart_services must be a tuple")
+        normalized_services: list[str] = []
+        for service in self.restart_services:
+            if type(service) is not str:
+                raise TypeError("each restart service must be a string")
+            trimmed_service = service.strip()
+            if trimmed_service:
+                if SAFE_SERVICE_NAME_PATTERN.fullmatch(trimmed_service) is None:
+                    raise ValueError("each restart service must be a safe service name")
+                normalized_services.append(trimmed_service)
+
+        object.__setattr__(self, "test_urls", tuple(normalized_urls))
+        object.__setattr__(self, "adapter_name", normalized_adapter)
+        object.__setattr__(self, "wifi_profile_name", normalized_wifi_profile)
+        object.__setattr__(self, "restart_services", tuple(normalized_services))
+
+    @classmethod
+    def from_environment(
+        cls, environment: Mapping[str, object]
+    ) -> NetworkWatchdogConfig:
+        """Validates every configured environment value before it reaches the loop."""
+        if not isinstance(environment, Mapping):
+            raise TypeError("environment must be a mapping")
+
+        raw_urls = _required_url_list(environment)
+        return cls(
+            check_interval_seconds=_positive_environment_integer(
+                environment, "NET_CHECK_INTERVAL", DEFAULT_CHECK_INTERVAL_SECONDS
+            ),
+            recovery_cooldown_seconds=_positive_environment_integer(
+                environment,
+                "NET_RECOVERY_COOLDOWN",
+                DEFAULT_RECOVERY_COOLDOWN_SECONDS,
+            ),
+            failures_before_recovery=_positive_environment_integer(
+                environment,
+                "NET_FAILURES_BEFORE_RECOVERY",
+                DEFAULT_FAILURES_BEFORE_RECOVERY,
+            ),
+            test_urls=raw_urls,
+            adapter_name=_optional_environment_text(environment, "NETWORK_ADAPTER_NAME"),
+            wifi_profile_name=_optional_environment_text(environment, "WIFI_PROFILE_NAME"),
+            allow_adapter_reset=_environment_boolean(
+                environment, "ALLOW_NETWORK_ADAPTER_RESET", False
+            ),
+            restart_services=_environment_csv(environment, "NETWORK_RESTART_SERVICES"),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkWatchdogState:
+    """The complete explicit state that crosses one local cycle boundary."""
+
+    health: NetworkHealth = NetworkHealth.ONLINE
+    failure_count: int = 0
+    last_recovery_attempt_at: float | None = None
+    last_issue: NetworkCycleIssue = NetworkCycleIssue.NONE
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.health, NetworkHealth):
+            raise TypeError("health must be a NetworkHealth")
+        if type(self.failure_count) is not int or self.failure_count < 0:
+            raise ValueError("failure_count must be a non-negative integer")
+        if self.last_recovery_attempt_at is not None:
+            if type(self.last_recovery_attempt_at) not in (int, float):
+                raise TypeError("last_recovery_attempt_at must be a number or None")
+            normalized_attempt_time = float(self.last_recovery_attempt_at)
+            if not math.isfinite(normalized_attempt_time) or normalized_attempt_time < 0:
+                raise ValueError("last_recovery_attempt_at must be finite and non-negative")
+            object.__setattr__(self, "last_recovery_attempt_at", normalized_attempt_time)
+        if not isinstance(self.last_issue, NetworkCycleIssue):
+            raise TypeError("last_issue must be a NetworkCycleIssue")
+
+
+NetworkProbe = Callable[[], bool]
+NetworkRecovery = Callable[[], bool]
+OutboundNotifier = Callable[[NetworkAlert], None]
+MonotonicClock = Callable[[], float]
+RecoveryCommand = tuple[str, ...]
+
+
+def _normalize_optional_text(value: object, field_name: str) -> str | None:
+    if value is None:
+        return None
+    if type(value) is not str:
+        raise TypeError(f"{field_name} must be a string or None")
+    normalized_value = value.strip()
+    return normalized_value or None
+
+
+def _optional_environment_text(
+    environment: Mapping[str, object], key: str
+) -> str | None:
+    if key not in environment:
+        return None
+    return _normalize_optional_text(environment[key], key)
+
+
+def _positive_environment_integer(
+    environment: Mapping[str, object], key: str, default: int
+) -> int:
+    raw_value = _optional_environment_text(environment, key)
+    if raw_value is None:
+        return default
     try:
-        res = requests.post(url, json={"chat_id": CHAT_ID, "text": message, "parse_mode": "Markdown"}, timeout=5)
-        if res.status_code >= 300:
-            print(f"Telegram send failed: HTTP {res.status_code} {res.text[:160]}")
-            return False
+        parsed_value = int(raw_value)
+    except ValueError as error:
+        raise ValueError(f"{key} must be a positive integer") from error
+    if parsed_value <= 0:
+        raise ValueError(f"{key} must be a positive integer")
+    return parsed_value
+
+
+def _environment_boolean(
+    environment: Mapping[str, object], key: str, default: bool
+) -> bool:
+    raw_value = _optional_environment_text(environment, key)
+    if raw_value is None:
+        return default
+    normalized_value = raw_value.lower()
+    if normalized_value in ("1", "true", "yes"):
         return True
-    except Exception as e:
-        print(f"Telegram send failed: {e}")
+    if normalized_value in ("0", "false", "no"):
+        return False
+    raise ValueError(f"{key} must be a boolean value")
+
+
+def _environment_csv(environment: Mapping[str, object], key: str) -> tuple[str, ...]:
+    raw_value = _optional_environment_text(environment, key)
+    if raw_value is None:
+        return ()
+    return tuple(item.strip() for item in raw_value.split(",") if item.strip())
+
+
+def _required_url_list(environment: Mapping[str, object]) -> tuple[str, ...]:
+    if "NETWORK_TEST_URLS" not in environment:
+        return DEFAULT_TEST_URLS
+    raw_value = environment["NETWORK_TEST_URLS"]
+    if type(raw_value) is not str:
+        raise TypeError("NETWORK_TEST_URLS must be a comma-separated string")
+    urls = tuple(item.strip() for item in raw_value.split(",") if item.strip())
+    if not urls:
+        raise ValueError("NETWORK_TEST_URLS must contain at least one URL")
+    return urls
+
+
+def _state(
+    health: NetworkHealth,
+    failure_count: int,
+    last_recovery_attempt_at: float | None,
+    last_issue: NetworkCycleIssue,
+) -> NetworkWatchdogState:
+    return NetworkWatchdogState(
+        health=health,
+        failure_count=failure_count,
+        last_recovery_attempt_at=last_recovery_attempt_at,
+        last_issue=last_issue,
+    )
+
+
+def _notify(notifier: OutboundNotifier, alert: NetworkAlert) -> bool:
+    try:
+        notifier(alert)
+        return True
+    except Exception:
+        print("[network-watchdog] outbound alert delivery failed")
         return False
 
-def update_slave_heartbeat(payload):
-    now = time.time()
-    with slave_heartbeat_lock:
-        was_missing = slave_heartbeat_state["missing_alert_active"]
-        slave_heartbeat_state["last_seen"] = now
-        slave_heartbeat_state["last_payload"] = payload
-        slave_heartbeat_state["missing_alert_active"] = False
-    return was_missing
 
-class SlaveHeartbeatHandler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        if self.path != SLAVE_HEARTBEAT_PATH:
-            self.send_response(404)
-            self.end_headers()
-            self.wfile.write(b"not found")
-            return
+def _notify_with_issue(
+    notifier: OutboundNotifier,
+    alert: NetworkAlert,
+    current_issue: NetworkCycleIssue,
+) -> NetworkCycleIssue:
+    delivered = _notify(notifier, alert)
+    if delivered or current_issue is not NetworkCycleIssue.NONE:
+        return current_issue
+    return NetworkCycleIssue.NOTIFIER_FAILED
 
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            length = 0
 
-        if length <= 0 or length > 65536:
-            self.send_response(400)
-            self.end_headers()
-            self.wfile.write(b"bad request")
-            return
-
-        body = self.rfile.read(length)
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except Exception:
-            self.send_response(400)
-            self.end_headers()
-            self.wfile.write(b"invalid json")
-            return
-
-        if SLAVE_HEARTBEAT_SECRET:
-            header_secret = self.headers.get("X-Robotaxi-Heartbeat-Secret", "")
-            if header_secret != SLAVE_HEARTBEAT_SECRET:
-                self.send_response(403)
-                self.end_headers()
-                self.wfile.write(b"forbidden")
-                return
-
-        was_missing = update_slave_heartbeat(payload)
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"ok")
-        if was_missing:
-            send_tg_msg(f"✅ *A 機 WatchDog heartbeat 已恢復*\n來源: `{payload.get('source', 'unknown')}`\n時間: `{payload.get('timestamp', '')}`")
-
-    def log_message(self, format, *args):
-        return
-
-def start_slave_heartbeat_server():
-    if not SLAVE_HEARTBEAT_ENABLED:
+def _usable_clock_value(clock: MonotonicClock) -> float | None:
+    try:
+        clock_value = clock()
+    except Exception:
         return None
+    if type(clock_value) not in (int, float):
+        return None
+    normalized_clock_value = float(clock_value)
+    if not math.isfinite(normalized_clock_value) or normalized_clock_value < 0:
+        return None
+    return normalized_clock_value
+
+
+def _cooldown_permits_recovery(
+    config: NetworkWatchdogConfig,
+    state: NetworkWatchdogState,
+    now: float,
+) -> bool:
+    if state.last_recovery_attempt_at is None:
+        return True
+    return now - state.last_recovery_attempt_at >= config.recovery_cooldown_seconds
+
+
+def run_network_watchdog_cycle(
+    config: NetworkWatchdogConfig,
+    state: NetworkWatchdogState,
+    probe: NetworkProbe,
+    recovery: NetworkRecovery,
+    notifier: OutboundNotifier,
+    clock: MonotonicClock,
+) -> NetworkWatchdogState:
+    """Runs exactly one injected local watchdog cycle and returns its next state."""
+    if not isinstance(config, NetworkWatchdogConfig):
+        raise TypeError("config must be a NetworkWatchdogConfig")
+    if not isinstance(state, NetworkWatchdogState):
+        raise TypeError("state must be a NetworkWatchdogState")
+    for dependency_name, dependency in (
+        ("probe", probe),
+        ("recovery", recovery),
+        ("notifier", notifier),
+        ("clock", clock),
+    ):
+        if not callable(dependency):
+            raise TypeError(f"{dependency_name} must be callable")
+
+    now = _usable_clock_value(clock)
+    if now is None:
+        clock_issue = NetworkCycleIssue.CLOCK_FAILED
+        _notify_with_issue(
+            notifier,
+            NetworkAlert(NetworkAlertKind.CLOCK_FAILED, state.failure_count),
+            clock_issue,
+        )
+        return _state(
+            state.health,
+            state.failure_count,
+            state.last_recovery_attempt_at,
+            clock_issue,
+        )
 
     try:
-        server = HTTPServer((SLAVE_HEARTBEAT_HOST, SLAVE_HEARTBEAT_PORT), SlaveHeartbeatHandler)
-    except OSError as e:
-        print(f"Slave heartbeat server start failed: {e}")
-        send_tg_msg(f"⚠️ *Master 無法啟動 A 機 heartbeat 接收器*\n`{e}`")
-        return None
+        probe_result = probe()
+    except Exception:
+        probe_result = None
 
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    print(f"  A 機 Heartbeat 接收器: http://{SLAVE_HEARTBEAT_HOST}:{SLAVE_HEARTBEAT_PORT}{SLAVE_HEARTBEAT_PATH}")
-    return server
+    if type(probe_result) is not bool:
+        failed_probe_count = state.failure_count + 1
+        probe_issue = NetworkCycleIssue.PROBE_FAILED
+        _notify_with_issue(
+            notifier,
+            NetworkAlert(NetworkAlertKind.PROBE_FAILED, failed_probe_count),
+            probe_issue,
+        )
+        return _state(
+            NetworkHealth.OFFLINE,
+            failed_probe_count,
+            state.last_recovery_attempt_at,
+            probe_issue,
+        )
 
-def load_slave_heartbeat_file_if_updated():
-    if not os.path.exists(SLAVE_HEARTBEAT_FILE):
-        return
+    if probe_result:
+        had_prior_outage = (
+            state.health is NetworkHealth.OFFLINE or state.failure_count > 0
+        )
+        online_issue = NetworkCycleIssue.NONE
+        if had_prior_outage:
+            online_issue = _notify_with_issue(
+                notifier,
+                NetworkAlert(NetworkAlertKind.NETWORK_RESTORED, state.failure_count),
+                online_issue,
+            )
+        return _state(
+            NetworkHealth.ONLINE,
+            0,
+            state.last_recovery_attempt_at,
+            online_issue,
+        )
 
+    offline_failure_count = state.failure_count + 1
+    offline_issue = NetworkCycleIssue.NONE
+    if state.health is NetworkHealth.ONLINE and state.failure_count == 0:
+        offline_issue = _notify_with_issue(
+            notifier,
+            NetworkAlert(NetworkAlertKind.OUTAGE_DETECTED, offline_failure_count),
+            offline_issue,
+        )
+    offline_state = _state(
+        NetworkHealth.OFFLINE,
+        offline_failure_count,
+        state.last_recovery_attempt_at,
+        offline_issue,
+    )
+    if offline_failure_count < config.failures_before_recovery:
+        return offline_state
+    if not _cooldown_permits_recovery(config, offline_state, now):
+        return offline_state
+
+    recovery_issue = _notify_with_issue(
+        notifier,
+        NetworkAlert(NetworkAlertKind.RECOVERY_STARTED, offline_failure_count),
+        offline_issue,
+    )
     try:
-        mtime = os.path.getmtime(SLAVE_HEARTBEAT_FILE)
-        with slave_heartbeat_lock:
-            if mtime <= slave_heartbeat_state["last_file_mtime"]:
-                return
-            slave_heartbeat_state["last_file_mtime"] = mtime
-        with open(SLAVE_HEARTBEAT_FILE, "r", encoding="utf-8") as f:
-            payload = json.load(f)
-        update_slave_heartbeat(payload)
-    except Exception as e:
-        print(f"讀取 slave heartbeat 檔案失敗: {e}")
+        recovery_result = recovery()
+    except Exception:
+        recovery_result = False
+    if type(recovery_result) is not bool:
+        recovery_result = False
 
-def get_slave_heartbeat_snapshot():
-    with slave_heartbeat_lock:
-        return {
-            "last_seen": slave_heartbeat_state["last_seen"],
-            "last_payload": slave_heartbeat_state["last_payload"],
-            "missing_alert_active": slave_heartbeat_state["missing_alert_active"],
-            "last_alert_at": slave_heartbeat_state["last_alert_at"],
-        }
+    if recovery_result:
+        success_issue = _notify_with_issue(
+            notifier,
+            NetworkAlert(NetworkAlertKind.RECOVERY_SUCCEEDED, offline_failure_count),
+            recovery_issue,
+        )
+        return _state(NetworkHealth.ONLINE, 0, now, success_issue)
 
-def check_slave_heartbeat(agent_started_at):
-    if not SLAVE_HEARTBEAT_ENABLED:
-        return
-
-    load_slave_heartbeat_file_if_updated()
-    now = time.time()
-    snapshot = get_slave_heartbeat_snapshot()
-    last_seen = snapshot["last_seen"]
-    baseline = last_seen if last_seen is not None else agent_started_at
-    age = now - baseline
-    if age <= SLAVE_HEARTBEAT_TIMEOUT:
-        return
-
-    should_alert = (
-        not snapshot["missing_alert_active"]
-        or now - snapshot["last_alert_at"] > SLAVE_HEARTBEAT_ALERT_COOLDOWN
+    failure_issue = NetworkCycleIssue.RECOVERY_FAILED
+    _notify_with_issue(
+        notifier,
+        NetworkAlert(NetworkAlertKind.RECOVERY_FAILED, offline_failure_count),
+        failure_issue,
     )
-    if not should_alert:
-        return
-
-    payload = snapshot["last_payload"] or {}
-    last_seen_text = (
-        datetime.fromtimestamp(last_seen).strftime("%Y-%m-%d %H:%M:%S")
-        if last_seen is not None
-        else "尚未收到"
-    )
-    source = payload.get("source", "A-machine WatchDog")
-    message = (
-        "🚨 *A 機 WatchDog heartbeat 逾時*\n"
-        f"來源: `{source}`\n"
-        f"最後回報: `{last_seen_text}`\n"
-        f"逾時: `{int(age / 60)} 分鐘`\n"
-        "請查看 A 機是否重開機、watch_dog.py 是否停止、Tailscale/網路是否中斷。"
-    )
-    send_tg_msg(message)
-    with slave_heartbeat_lock:
-        slave_heartbeat_state["missing_alert_active"] = True
-        slave_heartbeat_state["last_alert_at"] = now
-
-def format_slave_heartbeat_status():
-    load_slave_heartbeat_file_if_updated()
-    snapshot = get_slave_heartbeat_snapshot()
-    last_seen = snapshot["last_seen"]
-    payload = snapshot["last_payload"] or {}
-    if last_seen is None:
-        return "A 機 WatchDog: 尚未收到 heartbeat"
-
-    age_seconds = int(time.time() - last_seen)
-    status = "🟢 正常" if age_seconds <= SLAVE_HEARTBEAT_TIMEOUT else "🔴 逾時"
-    return (
-        f"A 機 WatchDog: {status}\n"
-        f"最後回報: {datetime.fromtimestamp(last_seen).strftime('%Y-%m-%d %H:%M:%S')}\n"
-        f"距今: {int(age_seconds / 60)} 分鐘\n"
-        f"來源: {payload.get('source', 'unknown')}\n"
-        f"Reciever: {'🟢 運行' if payload.get('target_running') else '🔴 停止或未知'}"
+    return _state(
+        NetworkHealth.OFFLINE,
+        offline_failure_count,
+        now,
+        failure_issue,
     )
 
-def check_network():
-    """檢測網路連通性"""
-    for url in NETWORK_TEST_URLS:
+
+def probe_network(test_urls: tuple[str, ...]) -> bool:
+    """Uses the configured URL set only when the real composition root runs."""
+    for url in test_urls:
         try:
-            requests.get(url, timeout=5)
-            return True
+            response = requests.get(url, timeout=NETWORK_REQUEST_TIMEOUT_SECONDS)
         except requests.RequestException:
             continue
+        if response.status_code < 400:
+            return True
     return False
 
-def run_recovery_command(command, timeout=30):
-    """執行單一修復命令，回傳是否成功與摘要。"""
+
+def _configured_recovery_commands(
+    config: NetworkWatchdogConfig,
+) -> tuple[RecoveryCommand, ...]:
+    commands: list[RecoveryCommand] = []
+    if platform.system().lower() == "windows":
+        commands.append(("ipconfig", "/flushdns"))
+        if config.allow_adapter_reset and config.adapter_name is not None:
+            commands.append(
+                (
+                    "netsh",
+                    "interface",
+                    "set",
+                    "interface",
+                    f"name={config.adapter_name}",
+                    "admin=disabled",
+                )
+            )
+            commands.append(
+                (
+                    "netsh",
+                    "interface",
+                    "set",
+                    "interface",
+                    f"name={config.adapter_name}",
+                    "admin=enabled",
+                )
+            )
+        if config.wifi_profile_name is not None and config.adapter_name is not None:
+            commands.append(
+                (
+                    "netsh",
+                    "wlan",
+                    "connect",
+                    f"name={config.wifi_profile_name}",
+                    f"ssid={config.wifi_profile_name}",
+                    f"interface={config.adapter_name}",
+                )
+            )
+        commands.append(("ipconfig", "/renew"))
+        for service in config.restart_services:
+            commands.append(
+                (
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    f"Restart-Service -Name '{service}' -Force",
+                )
+            )
+    else:
+        commands.append(
+            (
+                "sh",
+                "-c",
+                "command -v systemctl >/dev/null && systemctl restart NetworkManager || true",
+            )
+        )
+    return tuple(commands)
+
+
+def _run_recovery_command(command: RecoveryCommand) -> bool:
     try:
         result = subprocess.run(
             command,
             capture_output=True,
             text=True,
-            timeout=timeout,
-            shell=False
+            timeout=RECOVERY_COMMAND_TIMEOUT_SECONDS,
+            shell=False,
+            check=False,
         )
-        output = (result.stdout or result.stderr or "").strip().replace("\r", " ").replace("\n", " ")
-        label = " ".join(command)
-        if len(output) > 180:
-            output = output[:180] + "..."
-        return result.returncode == 0, f"{label} -> exit {result.returncode}" + (f" | {output}" if output else "")
-    except Exception as e:
-        return False, f"{' '.join(command)} -> failed: {e}"
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
 
-def recover_network():
-    """嘗試恢復網路。預設只做低風險修復；重啟網卡需明確開關。"""
-    commands = []
-    if platform.system().lower() == "windows":
-        commands.append(["ipconfig", "/flushdns"])
-        if ALLOW_NETWORK_ADAPTER_RESET and NETWORK_ADAPTER_NAME:
-            commands.append(["netsh", "interface", "set", "interface", f"name={NETWORK_ADAPTER_NAME}", "admin=disabled"])
-            commands.append(["netsh", "interface", "set", "interface", f"name={NETWORK_ADAPTER_NAME}", "admin=enabled"])
-        if WIFI_PROFILE_NAME and NETWORK_ADAPTER_NAME:
-            commands.append(["netsh", "wlan", "connect", f"name={WIFI_PROFILE_NAME}", f"ssid={WIFI_PROFILE_NAME}", f"interface={NETWORK_ADAPTER_NAME}"])
-        commands.append(["ipconfig", "/renew"])
-        for service in NETWORK_RESTART_SERVICES:
-            commands.append([
-                "powershell",
-                "-NoProfile",
-                "-Command",
-                f"Restart-Service -Name '{service}' -Force"
-            ])
-    else:
-        commands.append(["sh", "-c", "command -v systemctl >/dev/null && systemctl restart NetworkManager || true"])
 
-    results = []
-    for command in commands:
-        print(f"[{datetime.now()}] Network recovery command: {' '.join(command)}")
-        ok, summary = run_recovery_command(command)
-        print(f"[{datetime.now()}] {summary}")
-        results.append(("✅" if ok else "⚠️") + " " + summary)
-        if command[:4] == ["netsh", "interface", "set", "interface"]:
-            time.sleep(5)
-        if command[:3] == ["netsh", "wlan", "connect"]:
-            time.sleep(10)
+def recover_network(config: NetworkWatchdogConfig) -> bool:
+    """Runs only the existing, configured, bounded local recovery plan."""
+    for command in _configured_recovery_commands(config):
+        _run_recovery_command(command)
+    return probe_network(config.test_urls)
 
-    time.sleep(5)
-    recovered = check_network()
-    print(f"[{datetime.now()}] Network recovery final status: {'recovered' if recovered else 'still offline'}")
-    return recovered, "\n".join(results[-6:])
 
-def get_tg_updates(offset=None):
-    if not TOKEN: return []
-    url = f"https://api.telegram.org/bot{TOKEN}/getUpdates"
+def _format_alert(alert: NetworkAlert) -> str:
+    messages: dict[NetworkAlertKind, str] = {
+        NetworkAlertKind.OUTAGE_DETECTED: "⚠️ B-machine local network outage detected",
+        NetworkAlertKind.NETWORK_RESTORED: "✅ B-machine local network restored",
+        NetworkAlertKind.RECOVERY_STARTED: "🔄 B-machine local network recovery started",
+        NetworkAlertKind.RECOVERY_SUCCEEDED: "✅ B-machine local network recovery succeeded",
+        NetworkAlertKind.RECOVERY_FAILED: "❌ B-machine local network recovery failed",
+        NetworkAlertKind.PROBE_FAILED: "⚠️ B-machine local network probe failed",
+        NetworkAlertKind.CLOCK_FAILED: "⚠️ B-machine watchdog clock failed",
+    }
+    return f"{messages[alert.kind]} (failures: {alert.failure_count})"
+
+
+class TelegramOutboundNotifier:
+    """A write-only Telegram adapter; it offers no inbound control method."""
+
+    def __init__(self, token: str | None, chat_id: str | None) -> None:
+        self._token = token
+        self._chat_id = chat_id
+
+    def __call__(self, alert: NetworkAlert) -> None:
+        message = _format_alert(alert)
+        if self._token is None or self._chat_id is None:
+            print(f"[network-watchdog] {message}")
+            return
+        response = requests.post(
+            f"https://api.telegram.org/bot{self._token}/sendMessage",
+            json={"chat_id": self._chat_id, "text": message},
+            timeout=TELEGRAM_REQUEST_TIMEOUT_SECONDS,
+        )
+        if response.status_code >= 300:
+            raise RuntimeError("outbound alert provider rejected the request")
+
+
+def _load_local_environment() -> None:
+    """Loads existing optional local configuration only from the real entry point."""
     try:
-        res = requests.get(url, params={"offset": offset, "timeout": 5}, timeout=10).json()
-        return res.get("result", [])
-    except:
-        return []
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    load_dotenv()
+    load_dotenv(".env.agent.local", override=True)
 
-def normalize_tg_command(text):
-    """支援 /status、/status@BotName 以及前後空白。"""
-    command = text.strip().split()[0].lower()
-    if "@" in command:
-        command = command.split("@", 1)[0]
-    return command
 
-def start_logic_engine():
-    print(f"[{datetime.now()}] 🔄 正在啟動運算引擎 {TARGET_SCRIPT}...")
-    return subprocess.Popen([sys.executable, TARGET_SCRIPT])
+def _main_probe(config: NetworkWatchdogConfig) -> bool:
+    return probe_network(config.test_urls)
 
-def main():
-    print("═"*50)
-    print("  Robotaxi Master Watchdog Agent 啟動")
-    print(f"  核心監控: {TARGET_SCRIPT}")
-    print("═"*50)
 
-    process = start_logic_engine()
-    print(f"  網路巡檢: 每 {NET_CHECK_INTERVAL} 秒一次")
-    print(f"  斷線修復門檻: {NET_FAILURES_BEFORE_RECOVERY} 次")
-    print(f"  Wi-Fi 介面: {NETWORK_ADAPTER_NAME or '(未設定)'}")
-    print(f"  Wi-Fi Profile: {WIFI_PROFILE_NAME or '(未設定)'}")
-    print(f"  重啟網卡: {'啟用' if ALLOW_NETWORK_ADAPTER_RESET else '停用'}")
-    print(f"  重啟服務: {', '.join(NETWORK_RESTART_SERVICES) if NETWORK_RESTART_SERVICES else '(未設定)'}")
-    heartbeat_server = start_slave_heartbeat_server()
-    send_tg_msg(
-        f"🚀 *Master Watchdog Agent 啟動*\n"
-        f"監控對象: `{TARGET_SCRIPT}`\n"
-        f"網路巡檢: 每 {NET_CHECK_INTERVAL} 秒一次\n"
-        f"A 機 heartbeat 逾時門檻: `{int(SLAVE_HEARTBEAT_TIMEOUT / 60)} 分鐘`"
+def _main_recovery(config: NetworkWatchdogConfig) -> bool:
+    return recover_network(config)
+
+
+def main() -> None:
+    """Composition root for the B-machine local-network-only watchdog."""
+    _load_local_environment()
+    config = NetworkWatchdogConfig.from_environment(os.environ)
+    notifier = TelegramOutboundNotifier(
+        _optional_environment_text(os.environ, "TELEGRAM_BOT_TOKEN"),
+        _optional_environment_text(os.environ, "TELEGRAM_CHAT_ID"),
     )
-
-    last_net_check = 0
-    net_failure_count = 0
-    last_recovery_attempt = 0
-    last_update_id = None
-    agent_started_at = time.time()
-
-    if not os.path.exists(REPORT_QUEUE):
-        open(REPORT_QUEUE, 'w').close()
-
+    state = NetworkWatchdogState()
+    print("B-machine local network watchdog started")
     while True:
-        try:
-            # 1. 監控 logic_engine 存活
-            if process.poll() is not None:
-                exit_code = process.returncode
-                msg = f"❌ *Logic Engine 崩潰* (代碼: {exit_code})\n🔄 正在嘗試自動恢復..."
-                print(msg)
-                send_tg_msg(msg)
-                process = start_logic_engine()
-                time.sleep(5)
-                if process.poll() is None:
-                    send_tg_msg("✅ Logic Engine 已恢復運行")
+        state = run_network_watchdog_cycle(
+            config=config,
+            state=state,
+            probe=lambda: _main_probe(config),
+            recovery=lambda: _main_recovery(config),
+            notifier=notifier,
+            clock=time.monotonic,
+        )
+        time.sleep(config.check_interval_seconds)
 
-            # 2. 定期檢測網路
-            now = time.time()
-            if now - last_net_check > NET_CHECK_INTERVAL:
-                if not check_network():
-                    net_failure_count += 1
-                    print(f"[{datetime.now()}] ⚠️ 偵測到網路斷線")
-                    send_tg_msg(f"⚠️ *Master 偵測到網路斷線* ({net_failure_count}/{NET_FAILURES_BEFORE_RECOVERY})")
-                    if (
-                        net_failure_count >= NET_FAILURES_BEFORE_RECOVERY
-                        and now - last_recovery_attempt > NET_RECOVERY_COOLDOWN
-                    ):
-                        last_recovery_attempt = now
-                        print(f"[{datetime.now()}] 🔄 開始執行網路自動修復")
-                        send_tg_msg("🔄 Master 正在執行網路自動修復...")
-                        recovered, recovery_log = recover_network()
-                        if recovered:
-                            net_failure_count = 0
-                            send_tg_msg(f"✅ Master 網路已恢復\n```text\n{recovery_log}\n```")
-                        else:
-                            send_tg_msg(f"❌ Master 網路修復後仍失敗\n```text\n{recovery_log}\n```")
-                else:
-                    if net_failure_count:
-                        send_tg_msg("✅ Master 網路已自行恢復")
-                    net_failure_count = 0
-                last_net_check = now
-
-            # 3. 檢查 A 機 WatchDog heartbeat 是否逾時
-            check_slave_heartbeat(agent_started_at)
-
-            # 4. 讀取並轉發來自 watch_dog.py 的報告
-            if os.path.exists(REPORT_QUEUE) and os.path.getsize(REPORT_QUEUE) > 0:
-                with open(REPORT_QUEUE, "r", encoding="utf-8") as f:
-                    reports = f.readlines()
-
-                if reports:
-                    for r in reports:
-                        if r.strip():
-                            send_tg_msg(f"📢 *來自 WatchDog 的報告*:\n{r.strip()}")
-                    open(REPORT_QUEUE, "w").close() # 清空隊列
-
-            # 5. Telegram 遠端指令
-            updates = get_tg_updates(last_update_id)
-            for update in updates:
-                last_update_id = update["update_id"] + 1
-                if "message" in update and "text" in update["message"]:
-                    cmd = normalize_tg_command(update["message"]["text"])
-                    if cmd == "/restart":
-                        send_tg_msg("🔄 收到指令：強制重啟 Logic Engine...")
-                        process.terminate()
-                        process.wait()
-                        process = start_logic_engine()
-                        send_tg_msg("✅ 強制重啟完成")
-                    elif cmd == "/status":
-                        status = "🟢 正常" if process.poll() is None else "🔴 停止"
-                        net_status = "🟢 正常" if check_network() else "🔴 異常"
-                        slave_status = format_slave_heartbeat_status()
-                        send_tg_msg(f"📊 *系統狀態回報*\nLogic Engine: {status}\n網路檢測: {net_status}\n{slave_status}\n時間: {datetime.now().strftime('%H:%M:%S')}")
-                    elif cmd == "/recover_network":
-                        send_tg_msg("🔄 收到指令：手動執行網路修復...")
-                        recovered, recovery_log = recover_network()
-                        result = "✅ 已恢復" if recovered else "❌ 仍未恢復"
-                        send_tg_msg(f"{result}\n```text\n{recovery_log}\n```")
-
-        except Exception as e:
-            print(f"Agent Loop Error: {e}")
-
-        time.sleep(CHECK_INTERVAL)
 
 if __name__ == "__main__":
     main()

@@ -1,8 +1,8 @@
 # 01 — B-machine Local Network Recovery and Alerts
 
 - **Ticket ID:** RTX-WATCHDOG-NETWORK-001
-- **Status:** IN_PROGRESS — local same-lifetime dispatch authorized by the
-  project owner on 2026-09-09 Asia/Taipei
+- **Status:** DONE — local implementation validated on 2026-09-09
+  Asia/Taipei; awaiting project-owner ticket confirmation
 - **Specification:** SPEC-RTX-WATCHDOG-NETWORK-001
 - **Change record:** RCL-2026-09-09-015
 - **Context / baseline:** `CONTEXT.md` / `master@155825a`
@@ -141,3 +141,60 @@ The project owner explicitly authorized a local same-lifetime dispatch on
 2026-09-09. The implementer is bound only to the worktree, branch, baseline,
 acceptance closure, scope, and exclusions named above. No remote push,
 deployment, provider administration, or real external effect is authorized.
+
+## Completion evidence — 2026-09-09 Asia/Taipei
+
+- **Actual changes:** `watchdog_agent.py` now contains the typed local cycle
+  only: `NetworkHealth`, immutable `NetworkWatchdogConfig`, explicit
+  `NetworkWatchdogState`, finite alert/diagnostic types, and injected probe,
+  recovery, notifier, and monotonic-clock dependencies. The composition root
+  defers local environment loading until `main()` and exposes only outbound
+  Telegram notification. `test_watchdog_agent.py` is the new fake-only
+  contract and smoke suite.
+- **Explicitly unmodified:** `logic_engine.py`, `watch_dog.py`, Android,
+  backend/API, database/data, Docker/deployment, real network configuration,
+  credentials, and every external provider state.
+- **TDD red evidence:** Before source replacement,
+  `python -m unittest test_watchdog_agent.py` produced eight expected errors:
+  the legacy module had no `NetworkWatchdogConfig`. A review-driven boundary
+  test then failed as expected because an unsafe configured restart-service
+  value was accepted. Reverse mutation also failed as expected: changing the
+  threshold gate to `<=` made
+  `test_threshold_recovery_runs_once_and_respects_cooldown` report one rather
+  than two recovery attempts; adding a forbidden lifecycle filename caused
+  `test_local_cycle_has_no_inbound_or_lifecycle_bypass_surface` to fail. Both
+  mutations were immediately reverted before final validation.
+- **TDD green:** `python -m unittest test_watchdog_agent.py` — 8 tests passed.
+  Coverage maps one-to-one: NW-LOCAL-001/NW-LOCAL-005 → source and
+  reachability test; NW-LOCAL-002 → online restoration test; NW-LOCAL-003 →
+  threshold/cooldown test; NW-LOCAL-004 → failed-recovery/runnable-next-cycle
+  test; NW-LOCAL-006 → injected probe/recovery/notifier/clock failure test;
+  NW-TYPE-001 → immutable type and environment-normalization test.
+- **Smoke:** `python -m unittest test_watchdog_agent.NetworkWatchdogSmokeTest`
+  — passed (one fake-only test covering online, threshold success, and
+  recovery failure). No `main()` invocation, subprocess, network request,
+  Telegram call, dotenv load, secret read, or deployment action occurred.
+- **Syntax:** `python -m py_compile watchdog_agent.py test_watchdog_agent.py`
+  — passed.
+- **Applicable regression:** `python -m unittest test_order_extraction_model_v2.py`
+  — 13 tests passed.
+- **Strict type checker:** `DEFERRED`; no repository-wide Python strict
+  checker is configured, as documented by this ticket and Workflow §3.5.
+- **Focused CodeReview.md conclusion:** `APPROVED`. The review found no
+  changed prohibited file and the source scan for Logic Engine lifecycle,
+  inbound Telegram polling/commands, HTTP/heartbeat, report-forwarding,
+  dynamic attribute lookup, or child-process lifecycle symbols was clean.
+  All local entry paths are `main()` → typed cycle → injected dependencies.
+  The §2.1 path/authorization/token cases are N/A after removal and covered
+  by the source/reachability test; null/empty configuration and each injected
+  external exception are covered by TDD; no HTTP error-code surface remains.
+  The restart-service boundary now accepts only safe service-name syntax.
+- **Known limits / residual risk:** Actual local recovery commands and
+  outbound Telegram delivery remain intentionally unexecuted under this
+  LOCAL POC ticket. Their adapters have bounded timeouts and the cycle catches
+  their failures, but real environment validation needs separately authorized
+  operational work.
+- **Commit:** The single local implementation commit closing this ticket is
+  reported in the implementation handoff; no push was performed.
+- **Next step:** Await project-owner confirmation before any subsequent
+  ticket is started.
