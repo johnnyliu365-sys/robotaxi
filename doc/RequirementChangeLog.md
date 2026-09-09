@@ -91,3 +91,23 @@
   `RTX-LOG-PRIVACY-001`.
 - **Exclusions:** Database schema/data/retention, API responses, Android,
   Logic Engine behavior, deployment logging sinks, and real production logs.
+
+## RCL-2026-09-09-015 — B-machine watchdog local-network-only boundary
+
+- **Status:** Requirement confirmed; replacement specification awaits
+  project-owner approval.
+- **Decision:** The B-machine watchdog must retain local network detection,
+  automatic network recovery, and outbound Telegram alerts. It must no longer
+  launch, supervise, restart, or report the status of Logic Engine.
+- **Working boundary to approve:** Because the watchdog is local-network-only,
+  it also removes Telegram inbound commands, A-machine heartbeat reception,
+  and report-queue forwarding. These are no longer needed for local network
+  detection, recovery, and outbound alerts.
+- **Original record / impact:** Replaces the B-machine scope of
+  `RCL-2026-08-03-008`; `RTX-WATCHDOG-SECURITY-001` and
+  `SPEC-RTX-WATCHDOG-SECURITY-001` are superseded before implementation.
+- **Proposed specification:** `SPEC-RTX-WATCHDOG-NETWORK-001`.
+- **Exclusions:** Logic Engine coordinates, city/time/tide behavior, correct
+  13-dimensional tensor content, `.npy` output, `v12` artifact name,
+  A-machine `watch_dog.py`, deployment, real network configuration, and real
+  Telegram credentials.

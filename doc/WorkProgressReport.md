@@ -44,7 +44,7 @@ the `v12` artifact name.
 | Order | Ticket | Formal ticket | Approval | Implementation state | Next owner |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `RTX-AUTO-SAFETY-001` | `doc/tickets/car-card-send-safety/01-confirmed-eta-and-hold-gate.md` | Approved 2026-08-03 | Not started | Implementation worktree |
-| 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Approved 2026-08-03 | Not started | Implementation worktree |
+| 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Superseded 2026-09-09 | Not started — superseded by `RCL-2026-09-09-015` | No implementation |
 | 3 | `RTX-ONBOARDING-AUTH-001` | `doc/tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 4 | `RTX-RUNTIME-AUTH-001` | `doc/tickets/runtime-order-state-sweep-role-boundary/01-developer-role-required-for-global-sweep.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 5 | `RTX-MAP-ACCESS-001` | `doc/tickets/map-viewer-access-and-container-boundary/01-map-token-and-local-container-binding.md` | Approved 2026-08-03 | Not started | Implementation worktree |

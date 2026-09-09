@@ -1,13 +1,21 @@
 # B-machine Watchdog Control and Heartbeat Boundary
 
 - **SPEC ID:** SPEC-RTX-WATCHDOG-SECURITY-001
-- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Status:** SUPERSEDED — replaced before implementation by
+  `RCL-2026-09-09-015` on 2026-09-09 Asia/Taipei
 - **Owner:** Project owner
 - **Prepared by:** wayfinder-spec
 - **Date:** 2026-08-03 Asia/Taipei
 - **Change record:** RCL-2026-08-03-008
 
-## Problem
+## Supersession
+
+The project owner changed the B-machine watchdog boundary on 2026-09-09. Its
+local-network-only role replaces the Logic Engine lifecycle, Telegram inbound
+control, and A-machine heartbeat scope defined below. This specification is
+retained solely for traceability and must not be implemented.
+
+## Historical problem
 
 The B-machine watchdog accepts Telegram control commands and records remote
 heartbeat reports. Source review found that its control-command path does not

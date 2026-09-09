@@ -80,7 +80,7 @@ composition root; no single file is the composition root for all of them.
 | Backend API | `Reciever.py` | Flask routes for app configuration, notification resolution, order submission, location, geocode, logs, parser review, and runtime state. |
 | B-machine service bundle | `b_machine_services.py` | Starts the local Receiver API, map viewer, dispatch backend, and B-machine watchdog where enabled. |
 | A-machine watchdog | `watch_dog.py` | Guards the production Receiver and its production runtime dependencies. |
-| B-machine watchdog | `watchdog_agent.py` | Performs B-machine network/service diagnostics and receives A-machine heartbeat evidence. |
+| B-machine watchdog | `watchdog_agent.py` | Target responsibility: B-machine local network diagnostics, automatic network recovery, and outbound Telegram alerts. It must not manage Logic Engine or receive remote control / heartbeat input. |
 
 Main dependency direction is `Android transport/UI → backend application and
 parser/rules → cache/database/infrastructure`. The composition roots register

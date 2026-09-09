@@ -1,14 +1,23 @@
 # 01 — B-machine Watchdog Owner Command and Heartbeat Authentication
 
 - **Ticket ID:** RTX-WATCHDOG-SECURITY-001
-- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Status:** SUPERSEDED — replaced before implementation by
+  `RCL-2026-09-09-015` on 2026-09-09 Asia/Taipei
 - **Specification:** SPEC-RTX-WATCHDOG-SECURITY-001
 - **Change record:** RCL-2026-08-03-008
 - **Current owner:** wayfinder-spec
 - **Implementation owner:** To be assigned only after approval and master
   integration
 
-## Objective
+## Supersession
+
+The project owner changed the B-machine watchdog responsibility to local
+network detection, automatic recovery, and outbound Telegram alerts only.
+This ticket's Logic Engine lifecycle, Telegram inbound-control, and A-machine
+heartbeat scope is superseded before TDD or implementation; it must not be
+started.
+
+## Historical objective
 
 Make B-machine watchdog inbound control and heartbeat updates fail closed,
 while preserving outbound alert and local fallback behavior.
@@ -68,6 +77,6 @@ Before handoff, the implementer must provide:
 
 ## Handoff gate
 
-Project-owner approval is recorded on 2026-08-03 and this ticket is now on
-master. Implementation may begin only in the separate Implementation worktree,
-within this ticket's stated scope and exclusions.
+This ticket is superseded and cannot enter implementation. The replacement
+specification is `SPEC-RTX-WATCHDOG-NETWORK-001`; its ticket must be approved
+before any watchdog source or test change.
