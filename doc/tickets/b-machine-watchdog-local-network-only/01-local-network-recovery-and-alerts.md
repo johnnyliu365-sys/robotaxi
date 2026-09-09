@@ -1,13 +1,14 @@
 # 01 — B-machine Local Network Recovery and Alerts
 
 - **Ticket ID:** RTX-WATCHDOG-NETWORK-001
-- **Status:** PLANNED — awaiting project-owner ticket approval
+- **Status:** APPROVED — project-owner approval recorded 2026-09-09 Asia/Taipei;
+  dispatch is blocked pending authority-baseline verification
 - **Specification:** SPEC-RTX-WATCHDOG-NETWORK-001
 - **Change record:** RCL-2026-09-09-015
 - **Context / baseline:** `CONTEXT.md` / `master@228e4a0`
 - **Control owner / reviewer:** wayfinder-spec
-- **Implementation owner:** To be bound in the separate Implementation
-  worktree after this ticket's approval
+- **Implementation owner:** To be bound in a clean, separate Implementation
+  worktree after authority-baseline verification
 - **Environment:** LOCAL only
 - **Delivery profile:** POC; no deployment, external configuration, provider
   administration, or real Telegram activity is authorized
@@ -126,8 +127,12 @@ commands/results, `DEFERRED` type-check reason, review record, known limits,
 and confirm that a subsequent ticket will not begin without project-owner
 confirmation.
 
-## Approval gate
+## Approval and dispatch gate
 
-This ticket is not yet approved. Project-owner approval authorizes one
-Implementation worktree to mark it `IN_PROGRESS`, bind its current master
-baseline, run the first red test, and make only the changes stated here.
+The project owner approved this ticket on 2026-09-09 Asia/Taipei. It authorizes
+one clean Implementation worktree to mark it `IN_PROGRESS`, bind its verified
+master baseline, run the first red test, and make only the changes stated here.
+
+Dispatch is currently blocked because the configured remote authority ref
+cannot be read back. No implementation owner, worktree, branch, or baseline
+may be bound until that verification succeeds.

@@ -50,6 +50,7 @@ the `v12` artifact name.
 | 5 | `RTX-MAP-ACCESS-001` | `doc/tickets/map-viewer-access-and-container-boundary/01-map-token-and-local-container-binding.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 6 | `RTX-LOG-PRIVACY-001` | `doc/tickets/backend-process-log-redaction/01-redact-client-identity-and-location.md` | Approved 2026-08-04 | Not started | Implementation worktree |
 | 7 | `RTX-LOGIC-CONFIG-001` | `doc/tickets/logic-engine-required-b-access-token/01-required-token-without-algorithm-change.md` | Approved 2026-08-04 | Not started | Implementation worktree |
+| 8 | `RTX-WATCHDOG-NETWORK-001` | `doc/tickets/b-machine-watchdog-local-network-only/01-local-network-recovery-and-alerts.md` | Approved 2026-09-09 | Blocked — authority baseline cannot be verified | No implementation owner bound |
 
 ## Per-ticket completion entry
 
@@ -64,8 +65,9 @@ For each ticket, append one entry containing:
 No TDD execution, smoke-test, review, commit, or handoff entry exists yet:
 implementation has not begun.
 
-## Pending ticket approval
+## Dispatch blocker
 
-`SPEC-RTX-WATCHDOG-NETWORK-001` is approved. Its replacement ticket,
-`RTX-WATCHDOG-NETWORK-001`, is planned and cannot begin TDD or implementation
-until the project owner explicitly approves that ticket.
+`SPEC-RTX-WATCHDOG-NETWORK-001` and its replacement ticket,
+`RTX-WATCHDOG-NETWORK-001`, are approved. Dispatch remains blocked because
+the configured remote authority ref could not be read back; no implementation
+owner or worktree has been bound, and TDD has not begun.
