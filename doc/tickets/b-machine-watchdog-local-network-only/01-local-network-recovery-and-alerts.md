@@ -1,14 +1,18 @@
 # 01 — B-machine Local Network Recovery and Alerts
 
 - **Ticket ID:** RTX-WATCHDOG-NETWORK-001
-- **Status:** APPROVED — project-owner approval recorded 2026-09-09 Asia/Taipei;
-  dispatch is blocked pending authority-baseline verification
+- **Status:** IN_PROGRESS — local same-lifetime dispatch authorized by the
+  project owner on 2026-09-09 Asia/Taipei
 - **Specification:** SPEC-RTX-WATCHDOG-NETWORK-001
 - **Change record:** RCL-2026-09-09-015
-- **Context / baseline:** `CONTEXT.md` / `master@228e4a0`
+- **Context / baseline:** `CONTEXT.md` / `master@155825a`
 - **Control owner / reviewer:** wayfinder-spec
-- **Implementation owner:** To be bound in a clean, separate Implementation
-  worktree after authority-baseline verification
+- **Implementation owner:** `implementation_watchdog_network`
+- **Implementation worktree / branch:**
+  `worktree-implementation-watchdog-network` /
+  `codex/implementation-watchdog-network`
+- **Implementation capability:** Codex native same-lifetime implementation
+  under the approved POC profile; no model override
 - **Environment:** LOCAL only
 - **Delivery profile:** POC; no deployment, external configuration, provider
   administration, or real Telegram activity is authorized
@@ -133,6 +137,7 @@ The project owner approved this ticket on 2026-09-09 Asia/Taipei. It authorizes
 one clean Implementation worktree to mark it `IN_PROGRESS`, bind its verified
 master baseline, run the first red test, and make only the changes stated here.
 
-Dispatch is currently blocked because the configured remote authority ref
-cannot be read back. No implementation owner, worktree, branch, or baseline
-may be bound until that verification succeeds.
+The project owner explicitly authorized a local same-lifetime dispatch on
+2026-09-09. The implementer is bound only to the worktree, branch, baseline,
+acceptance closure, scope, and exclusions named above. No remote push,
+deployment, provider administration, or real external effect is authorized.

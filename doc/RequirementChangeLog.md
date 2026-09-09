@@ -94,8 +94,8 @@
 
 ## RCL-2026-09-09-015 — B-machine watchdog local-network-only boundary
 
-- **Status:** Specification and replacement ticket approved; implementation
-  dispatch is blocked pending authority-baseline verification.
+- **Status:** Specification and replacement ticket approved; project owner
+  authorized a local same-lifetime implementation dispatch on 2026-09-09.
 - **Decision:** The B-machine watchdog must retain local network detection,
   automatic network recovery, and outbound Telegram alerts. It must no longer
   launch, supervise, restart, or report the status of Logic Engine.
