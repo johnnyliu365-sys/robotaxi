@@ -50,7 +50,7 @@ the `v12` artifact name.
 | 5 | `RTX-MAP-ACCESS-001` | `doc/tickets/map-viewer-access-and-container-boundary/01-map-token-and-local-container-binding.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 6 | `RTX-LOG-PRIVACY-001` | `doc/tickets/backend-process-log-redaction/01-redact-client-identity-and-location.md` | Approved 2026-08-04 | Not started | Implementation worktree |
 | 7 | `RTX-LOGIC-CONFIG-001` | `doc/tickets/logic-engine-required-b-access-token/01-required-token-without-algorithm-change.md` | Approved 2026-08-04 | Not started | Implementation worktree |
-| 8 | `RTX-WATCHDOG-NETWORK-001` | `doc/tickets/b-machine-watchdog-local-network-only/01-local-network-recovery-and-alerts.md` | Approved 2026-09-09 | In progress — local same-lifetime TDD only | `implementation_watchdog_network` |
+| 8 | `RTX-WATCHDOG-NETWORK-001` | `doc/tickets/b-machine-watchdog-local-network-only/01-local-network-recovery-and-alerts.md` | Approved 2026-09-09 | Done — local commit `9a9ab76`, focused review approved; awaiting project-owner confirmation | Project owner |
 
 ## Per-ticket completion entry
 
@@ -62,13 +62,23 @@ For each ticket, append one entry containing:
 3. Smoke-test and ticket-review result, with any review record location.
 4. Handoff state and the next ticket decision.
 
-No TDD execution, smoke-test, review, commit, or handoff entry exists yet:
-implementation has not begun.
+The original seven tickets have no completion entry. The completed local
+network watchdog ticket is recorded below; no subsequent ticket may start
+until the project owner confirms this handoff.
 
-## Active local dispatch
+## Ticket handoff — RTX-WATCHDOG-NETWORK-001
 
-`SPEC-RTX-WATCHDOG-NETWORK-001` and its replacement ticket,
-`RTX-WATCHDOG-NETWORK-001`, are approved. The project owner authorized one
-local same-lifetime implementer. TDD has not yet begun; the implementer may
-work only in the ticket-bound local worktree and may not push, deploy, or cause
-real external effects.
+- **Implementation commit:** `9a9ab76e0172d7e5ce66da7de8c6a85cde1892b1`,
+  fast-forwarded into local `master`; no push occurred.
+- **Result:** Logic Engine lifecycle, inbound Telegram control, heartbeat, and
+  report forwarding are removed from `watchdog_agent.py`. Local detection,
+  bounded automatic recovery, and outbound Telegram alerts remain.
+- **Evidence:** 8 focused tests, fake-only smoke test, syntax compilation, and
+  13 existing regression tests passed. The independent review and reverse
+  mutation result are in
+  `doc/reviews/b-machine-watchdog-local-network-only-code-review.md`.
+- **Deferred / unexecuted:** no repository-wide Python strict checker exists;
+  real recovery commands and real Telegram delivery were not authorized or
+  executed.
+- **Handoff state:** `AWAITING_TICKET_CONFIRMATION`. Do not start another
+  ticket until the project owner confirms this result.
