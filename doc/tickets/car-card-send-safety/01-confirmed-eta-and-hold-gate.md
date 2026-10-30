@@ -1,12 +1,11 @@
 # 01 — Confirmed ETA and Hold Gate for Automatic Car-Card Send
 
 - **Ticket ID:** RTX-AUTO-SAFETY-001
-- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Status:** APPROVED — project-owner approval recorded 2026-08-03 and next-ticket continuation confirmed 2026-10-30 Asia/Taipei
 - **Specification:** SPEC-RTX-AUTO-SAFETY-001
 - **Change record:** RCL-2026-08-03-011
 - **Current owner:** wayfinder-spec
-- **Implementation owner:** To be assigned only after approval and master
-  integration
+- **Implementation owner:** `implementation_auto_safety`, one low-tier Codex owner in the dedicated worktree bound below; reviewer/control owner `wayfinder-spec`
 
 ## Objective
 
@@ -72,3 +71,18 @@ Before handoff, the implementer must provide:
 Project-owner approval is recorded on 2026-08-03 and this ticket is now on
 master. Implementation may begin only in the separate Implementation worktree,
 within this ticket's stated scope and exclusions.
+
+## 2026-10-30 single-ticket admission
+
+- **Owner continuation:** The project owner answered 「核准」 after this ticket was named as the next issue. This confirms starting this already-approved ticket, not a new feature or authority for real LINE, push, merge, deployment, or sending.
+- **Finite closure:** `RTX-AUTO-SAFETY-001/CLOSURE-v1` is one observable result: a car card is scheduled, pasted and sent only after a successful ETA send click and while server permission is on, debug is off, and review hold is false at each delayed effect boundary. Otherwise no automatic car-card paste/send occurs and the existing ETA failure/hold outcome is preserved with a non-sensitive stopped reason.
+- **Source / Context:** direct remote readback `origin/master@ae09b5e53f88e7714aa29589798686272650bd0a` before this admission commit; tracked `CONTEXT.md` blob `e64b46f41ff12444edca4ecfee2e3652a6b0d001`. The owner worktree starts from the master commit containing this admission section, never from the unmerged card-group-mention branch.
+- **Worktree / branch / lane:** reviewer-created repository-contained `worktree-implementation-auto-safety`, `codex/implementation-auto-safety`; same-lifetime direct, one owner, no helper. The owner verifies its Git HEAD equals the ticket-bearing master baseline before its first edit.
+- **Profile / capability:** LOCAL Alpha/pre-MVP; HIGH_ASSURANCE review because the code guards an external LINE send effect, though tests perform no external effect. The previously requested low-tier implementer is paired with independent control-owner review and reverse mutation; capability failure returns `BLOCKED`, never weakens the gate.
+- **Language / type:** Kotlin. New gate input, stage, decision and hold reason are immutable named types/enums or sealed states; no `Any`, unvalidated dynamic map or string-coded domain state. Kotlin compilation and Android lint are required. Repository-wide type migration is excluded.
+- **Composition root / writable scope:** Android `app/src/main/AndroidManifest.xml` registers `A2`; change only `app/src/main/java/com/example/myapplication/OrderAccessibilityService.kt`, one pure `CarCardSendGate.kt` in the same package, focused JVM tests under `app/src/test/java/com/example/myapplication/`, this ticket's evidence, `doc/WorkProgressReport.md`, and the synchronized module boundary map in `docs/PROJECT_ARCHITECTURE.md`. `OrderRepository` policy, parser, ETA calculation, group/mention matching, backend, watchdog, Logic Engine, Gradle versions and deployment are read-only.
+- **Typed gate contract:** `CarCardGateStage` distinguishes after-ETA-click, before-delayed-paste, and before-delayed-send. `CarCardGateInput` contains confirmed ETA click, current server permission, debug mode, and active review hold as explicit booleans. `CarCardGateDecision` is Allow or Stop with a finite reason (ETA not confirmed, permission revoked, debug mode, review hold). A2 samples current flags again at both delayed boundaries; the gate has no Android, storage, network or send effect. Empty/missing configured car-card content remains the existing no-card stop, never a fallback message.
+- **TDD / actual path:** First expose the smallest behavior-preserving production decision seam if needed; then obtain baseline-red for the existing unsafe ETA-click and delayed-effect behavior, not a missing dependency/compiler failure. Tests must call the same gate/coordinator path A2 uses and assert both effect callbacks and stopped result; pure-gate-only green tests are insufficient. Map AUTO-CARD-001–005 one-to-one, including null/empty/whitespace/no-card, permission loss at each delay, debug/hold flips, missing send button or failed click, normal group-specific card, and no duplicate effect. If authentic baseline-red cannot be obtained without prohibited Android actions, return `BLOCKED` for ticket correction rather than invent evidence.
+- **Verification:** focused `:app:testAggressiveDebugUnitTest --tests com.example.myapplication.CarCardSendGateTest`, affected automation regressions, `:app:lintAggressiveDebug`, `:app:assembleAggressiveDebug`, `git diff --check`, and an offline smoke through the production decision seam with fake effect callbacks. Reviewer independently reverse-mutates a different production door and reads unfiltered output. No real accessibility action, LINE launch, car-card content, production log, or provider call is permitted.
+- **Security / XSS:** XSS, WebView and privileged JavaScript N/A; no HTML/DOM sink. External LINE send is a prohibited test effect and remains guarded by existing runtime policy. Logs contain stable reason codes, not text, addresses, tokens or precise location. No new dependency or secret is authorized.
+- **Return / rollback:** `ImplementationReturn=COMPLETED|BLOCKED|CHANGE_DETECTED` with exact commit, first-red, green, smoke, lint/build, reverse-mutation-ready evidence, worktree cleanliness and excluded-path check. Rollback is an additive revert or reviewed forward-fix of this ticket's implementation commit; never a reset, silent gate relaxation, or real LINE operation.
