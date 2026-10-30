@@ -1,7 +1,7 @@
 # 01 — Confirmed ETA and Hold Gate for Automatic Car-Card Send
 
 - **Ticket ID:** RTX-AUTO-SAFETY-001
-- **Status:** APPROVED — project-owner approval recorded 2026-08-03 and next-ticket continuation confirmed 2026-10-30 Asia/Taipei
+- **Status:** APPROVED / IMPLEMENTATION BLOCKED — project-owner approval recorded 2026-08-03 and next-ticket continuation confirmed 2026-10-30 Asia/Taipei; test-seam decision pending
 - **Specification:** SPEC-RTX-AUTO-SAFETY-001
 - **Change record:** RCL-2026-08-03-011
 - **Current owner:** wayfinder-spec
@@ -86,3 +86,10 @@ within this ticket's stated scope and exclusions.
 - **Verification:** focused `:app:testAggressiveDebugUnitTest --tests com.example.myapplication.CarCardSendGateTest`, affected automation regressions, `:app:lintAggressiveDebug`, `:app:assembleAggressiveDebug`, `git diff --check`, and an offline smoke through the production decision seam with fake effect callbacks. Reviewer independently reverse-mutates a different production door and reads unfiltered output. No real accessibility action, LINE launch, car-card content, production log, or provider call is permitted.
 - **Security / XSS:** XSS, WebView and privileged JavaScript N/A; no HTML/DOM sink. External LINE send is a prohibited test effect and remains guarded by existing runtime policy. Logs contain stable reason codes, not text, addresses, tokens or precise location. No new dependency or secret is authorized.
 - **Return / rollback:** `ImplementationReturn=COMPLETED|BLOCKED|CHANGE_DETECTED` with exact commit, first-red, green, smoke, lint/build, reverse-mutation-ready evidence, worktree cleanliness and excluded-path check. Rollback is an additive revert or reviewed forward-fix of this ticket's implementation commit; never a reset, silent gate relaxation, or real LINE operation.
+
+## 2026-10-30 implementation admission result
+
+- The assigned owner verified `169d1f64cec6c602b9477fe4c02b29c430041e08` and a clean dedicated worktree, then returned `ImplementationReturn=BLOCKED` with no edits or commit.
+- Static evidence: `OrderAccessibilityService.kt` invokes `sendCarCardFinal` even when the ETA click reports `false`; the delayed paste and send do not recheck all required conditions. The existing Android service has no safe JVM behavior-test seam; tests may not perform real accessibility or LINE actions.
+- `Workflow.md` §1.5 requires an executable, externally observable red test before production-source changes and says to stop and return to specification when no test seam exists. The admission note's proposed seam-first order cannot override that rule. A compiler-only missing-symbol red or source-string assertion is not acceptable evidence for this safety behavior.
+- No red/green test, lint, build, smoke, reverse mutation, or live send was performed. Implementation stays stopped pending an explicitly confirmed test-seam procedure; existing acceptance criteria and prohibited effects remain unchanged.
