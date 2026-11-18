@@ -1,7 +1,7 @@
 # Car-Card Send Safety: Confirmed ETA and Hold Gate
 
 - **SPEC ID:** SPEC-RTX-AUTO-SAFETY-001
-- **Status:** APPROVED — project-owner approval recorded 2026-08-03 Asia/Taipei
+- **Status:** APPROVED — product contract approved 2026-08-03; scoped test-seam procedure approved 2026-11-18 Asia/Taipei
 - **Owner:** Project owner
 - **Prepared by:** wayfinder-spec
 - **Date:** 2026-08-03 Asia/Taipei
@@ -63,8 +63,27 @@ Excluded:
 
 ## Verification and handoff
 
-The implementation must first create characterization tests for the decision
-gate, then make the smallest integration change in the accessibility service.
+For this legacy Android path only, the project owner approved the narrow
+`Workflow.md` §1.5 testability exception on 2026-11-18. First extract the
+smallest behavior-preserving production seam into a pure Kotlin coordinator
+used by `OrderAccessibilityService` (A2), with injected fake scheduling and
+effects for JVM tests. The extraction must retain the defective baseline's
+conditions, timing, effect order and result; it is not the safety fix. Prove
+equivalence with the existing tests, compilation and an independently
+reviewable extraction diff. Then write an executable test through that same
+coordinator/effect path: ETA-click failure and delayed guard flips must fail
+against the extracted defective baseline for the intended behavior, not for a
+missing symbol or compilation problem. Only then implement the approved guard,
+rerun tests and build, and independently reverse-mutate it. A pure gate-only
+test does not prove that A2's effect path is protected.
+
+The public Android composition root remains `app/src/main/AndroidManifest.xml`;
+A2 adapts current repository flags and Android scheduling/effects to the pure
+coordinator. The coordinator owns only the car-card stage transition and gate;
+it must not absorb parser, group/dispatcher matching, ETA calculation,
+repository policy, or provider code. No new dependency or data contract is
+authorized. Product acceptance criteria AUTO-CARD-001–005 are unchanged.
+
 No test may call Android accessibility actions, paste a real car card, launch
 LINE, or send a message. The Android unit-test task and any SDK/CI blocker must
 be recorded in the ticket handoff.
@@ -74,3 +93,8 @@ be recorded in the ticket handoff.
 Approved by the project owner on 2026-08-03 Asia/Taipei. This authorizes only
 the stated ticket scope in the separate Implementation worktree; every listed
 exclusion remains unapproved.
+
+On 2026-11-18 Asia/Taipei the project owner approved the one-ticket,
+behavior-preserving test-seam procedure described above. This is a testing
+procedure change, not approval to change product behavior, external effects,
+dependencies, deployment, or the Logic Engine.

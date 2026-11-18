@@ -54,6 +54,10 @@
   `RTX-AUTO-SAFETY-001`.
 - **Exclusions:** Parser, coordinate, ETA, mention, and all Logic Engine
   feature/tensor behavior.
+- **2026-11-18 testing-procedure clarification:** The project owner approved
+  only a behavior-preserving JVM test-seam extraction before defect red for
+  this legacy A2 path, under `Workflow.md` §1.5. The product decision and
+  AUTO-CARD-001–005 remain unchanged; no real LINE effect is authorized.
 
 ## RCL-2026-08-03-012 — Onboarding owner identity boundary
 
