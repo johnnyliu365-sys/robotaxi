@@ -210,6 +210,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.0.1")
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

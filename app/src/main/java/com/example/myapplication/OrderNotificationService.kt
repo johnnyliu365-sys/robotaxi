@@ -669,11 +669,15 @@ class A1 : NotificationListenerService() {
     }
 
     private fun extractMessagingTexts(extras: Bundle, key: String): List<String> {
-        val bundles = extras.getParcelableArray(key) ?: return emptyList()
-        val messages = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles)
-        return messages
-            .mapNotNull { it.text?.toString()?.trim() }
-            .filter { it.isNotEmpty() }
+        val envelopes: Array<out Parcelable?> = extras.getParcelableArray(key) ?: return emptyList()
+        return envelopes.mapNotNull { envelope: Parcelable? ->
+            val message: Bundle = envelope as? Bundle ?: return@mapNotNull null
+            if (!message.containsKey(MESSAGE_TEXT_KEY) || !message.containsKey(MESSAGE_TIME_KEY)) {
+                return@mapNotNull null
+            }
+            val text: CharSequence = message.getCharSequence(MESSAGE_TEXT_KEY) ?: return@mapNotNull null
+            text.toString().trim().takeIf { trimmed: String -> trimmed.isNotEmpty() }
+        }
     }
 
     private fun notificationTextScore(text: String): Int {
@@ -1405,6 +1409,9 @@ class A1 : NotificationListenerService() {
     }
 
     companion object {
+        private const val MESSAGE_TEXT_KEY: String = "text"
+        private const val MESSAGE_TIME_KEY: String = "time"
+
         fun requestRebind(context: Context) {
             try {
                 NotificationListenerService.requestRebind(android.content.ComponentName(context, A1::class.java))

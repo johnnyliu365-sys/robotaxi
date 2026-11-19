@@ -90,7 +90,7 @@ Key Android responsibilities:
 | Area | Main files | Responsibility |
 | --- | --- | --- |
 | UI and modes | `MainActivity.kt`, `ui/` | Display orders, settings, premium filters, homecoming/nearby/fat-order modes. |
-| Notification ingestion | `OrderNotificationService.kt`, `NotificationTextSelector.kt` | Capture LINE notifications and select usable text. |
+| Notification ingestion | `OrderNotificationService.kt`, `NotificationTextSelector.kt` | A1 reads current and historic message envelopes separately on API 24+, then passes text to the existing candidate selector and evidence paths. |
 | Parser and risk policy | `OrderParser.kt`, `OrderAutomationPolicy.kt`, `NotificationNoisePolicy.kt` | Extract pickup/dropoff/time/order type and block risky automation cases. |
 | Identity and mention | `NotificationIdentityResolver.kt`, `NotificationMentionPolicy.kt` | Resolve monitored groups, dispatchers, user tag mention evidence. |
 | Automation | `OrderAccessibilityService.kt` | Jump to LINE, force scroll to bottom, mention dispatcher, send ETA/bid text, hold on risky input. |
