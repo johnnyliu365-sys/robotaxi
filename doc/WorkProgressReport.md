@@ -45,7 +45,7 @@ the `v12` artifact name.
 | --- | --- | --- | --- | --- | --- |
 | 1 | `RTX-AUTO-SAFETY-001` | `doc/tickets/car-card-send-safety/01-confirmed-eta-and-hold-gate.md` | Superseded 2026-11-19 | Old unmerged candidate must not be integrated | None |
 | 1 replacement | `RTX-ETA-REPLY-001` | `doc/tickets/eta-single-send/01-eta-single-send.md` | Approved for local dispatch 2026-11-19 | Offline acceptance passed; lint and device verification blocked; candidate uncommitted. [Review](reviews/eta-single-send-offline-review.md) | `codex/implementation-eta-single-send` |
-| 1 prerequisite | `RTX-NOTIF-ENVELOPE-001` | `doc/tickets/notification-envelope-compatibility/01-master-a1-compatibility.md` | Approved for local dispatch 2026-11-19 | Approved master-targeted port of `27af59c`; independent of the ETA candidate | `codex/implementation-master-notification-compat` |
+| 1 prerequisite | `RTX-NOTIF-ENVELOPE-001` | `doc/tickets/notification-envelope-compatibility/01-master-a1-compatibility.md` | Approved for local dispatch 2026-11-19 | Master-targeted port locally verified at `7cacf83`; independent review pending | `wayfinder-spec` |
 | 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Superseded 2026-09-09 | Not started — superseded by `RCL-2026-09-09-015` | No implementation |
 | 3 | `RTX-ONBOARDING-AUTH-001` | `doc/tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 4 | `RTX-RUNTIME-AUTH-001` | `doc/tickets/runtime-order-state-sweep-role-boundary/01-developer-role-required-for-global-sweep.md` | Approved 2026-08-03 | Not started | Implementation worktree |
@@ -84,3 +84,9 @@ until the project owner confirms this handoff.
   executed.
 - **Handoff state:** `AWAITING_TICKET_CONFIRMATION`. Do not start another
   ticket until the project owner confirms this result.
+
+## Owner handoff — RTX-NOTIF-ENVELOPE-001
+
+- **Worktree / implementation commit:** `codex/implementation-master-notification-compat`, `7cacf8334e007eab8749cac7de3aa9818c0d2c2d`. Local only; no ETA candidate changes, merge, push, deployment, device actions or live LINE traffic.
+- **Evidence:** Baseline lint `NewApi` and API 24 A1 access failures reproduced before the port. All 9 focused cases and A1 smoke passed on API 24/29/30. Owner removed the required `time` guard and C03 failed on every SDK; restoration passed in the full 207-test JVM suite. Android build and lint passed (0 errors, 47 baseline warnings). See the [ticket evidence](tickets/notification-envelope-compatibility/01-master-a1-compatibility.md#owner-evidence--local-verified-independent-review-pending) for AC mapping and commands.
+- **Return:** `ImplementationReturn=COMPLETED` to `wayfinder-spec` for independent review and counter-mutation. No next ticket is started.
