@@ -44,7 +44,7 @@ the `v12` artifact name.
 | Order | Ticket | Formal ticket | Approval | Implementation state | Next owner |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `RTX-AUTO-SAFETY-001` | `doc/tickets/car-card-send-safety/01-confirmed-eta-and-hold-gate.md` | Superseded 2026-11-19 | Old unmerged candidate must not be integrated | None |
-| 1 replacement | `RTX-ETA-REPLY-001` | `doc/tickets/eta-single-send/01-eta-single-send.md` | Approved for local dispatch 2026-11-19 | Planned; offline red → green before device | `codex/implementation-eta-single-send` |
+| 1 replacement | `RTX-ETA-REPLY-001` | `doc/tickets/eta-single-send/01-eta-single-send.md` | Approved for local dispatch 2026-11-19 | Offline acceptance passed; lint and device verification blocked; candidate uncommitted. [Review](reviews/eta-single-send-offline-review.md) | `codex/implementation-eta-single-send` |
 | 2 | `RTX-WATCHDOG-SECURITY-001` | `doc/tickets/watchdog-control-and-heartbeat-boundary/01-owner-command-and-heartbeat-auth.md` | Superseded 2026-09-09 | Not started — superseded by `RCL-2026-09-09-015` | No implementation |
 | 3 | `RTX-ONBOARDING-AUTH-001` | `doc/tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md` | Approved 2026-08-03 | Not started | Implementation worktree |
 | 4 | `RTX-RUNTIME-AUTH-001` | `doc/tickets/runtime-order-state-sweep-role-boundary/01-developer-role-required-for-global-sweep.md` | Approved 2026-08-03 | Not started | Implementation worktree |
