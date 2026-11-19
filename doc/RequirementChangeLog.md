@@ -1,8 +1,7 @@
 # Requirement Change Log
 
 > This master approval ledger contains only the tickets explicitly approved by
-> the project owner on 2026-08-03 and 2026-08-04. It does not import unapproved wayfinder
-> proposals or unrelated branch history.
+> the project owner. It does not import unapproved wayfinder proposals or unrelated branch history.
 
 ## RCL-2026-08-03-008 — B-machine watchdog control and heartbeat boundary
 
@@ -123,3 +122,9 @@
 - **Status / decision:** Approved and authorized for local implementation dispatch by the project owner on 2026-11-19 Asia/Taipei, GitHub issue #3. Replaces the automatic car-card policy in `RCL-2026-08-03-011`; preserve the historical artifacts without resuming their implementation.
 - **New rule:** From ETA reply paste initiation to a successful single send click, offline eligible paths must complete within 200 ms and never perform a car-card paste or second send. Wrong group, unsafe state, unreadable or mismatched content, or deadline expiry must not click Send. Validate P95, P99, maximum and operation success rate offline before device verification.
 - **Specification / ticket:** [SPEC-RTX-ETA-REPLY-001](specs/eta-single-send.md) / [RTX-ETA-REPLY-001](tickets/eta-single-send/01-eta-single-send.md). Android outbound reply only; no change to parser, ETA computation, incoming car-card classification, or other runtimes.
+
+## RCL-2026-11-19-017 — Port the A1 notification compatibility fix to master
+
+- **Approval:** Project owner 2026-11-19 Asia/Taipei, 「開始」 after the bounded master-port scope was stated. Local implementation/review only; no push, rollout or live notification.
+- **Decision:** Transfer the previously approved API 24–30 envelope-reading behavior from `RTX-INTEGRATED-006` / `27af59c` to the actual A1 listener on master without importing the donor branch's parser, dedup or extractor refactor. Resolve the `NewApi` error blocking ETA single-send review while preserving notification inputs and outputs.
+- **Specification / ticket:** [SPEC-RTX-NOTIF-ENVELOPE-001](specs/notification-envelope-compatibility.md) / [RTX-NOTIF-ENVELOPE-001](tickets/notification-envelope-compatibility/01-master-a1-compatibility.md). Verify independently before using it as an ETA candidate dependency.

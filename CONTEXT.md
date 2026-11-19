@@ -65,6 +65,7 @@ The product and behavior baseline is described in
   automation rule requires one.
 - Approved outbound rule (2026-11-19): ETA reply is the only automatic send; no automatic car-card paste or second send. The offline 200 ms and safety contract is [SPEC-RTX-ETA-REPLY-001](doc/specs/eta-single-send.md). This is intended behavior; the baseline still has the old car-card effect until this ticket is implemented.
 - Tagged-mention reminders are separate from the order grid.
+- A1 notification reading keeps the Android minSdk 24 contract for current and historic message envelopes; see [SPEC-RTX-NOTIF-ENVELOPE-001](doc/specs/notification-envelope-compatibility.md). As of the approved port baseline, master still has the incompatible framework call; the associated repair is scoped to A1 extraction, not the order parser.
 
 Detailed contracts: [docs/PROJECT_ARCHITECTURE.md](docs/PROJECT_ARCHITECTURE.md),
 [docs/ORDER_LOCATION_TYPES.md](docs/ORDER_LOCATION_TYPES.md), and
