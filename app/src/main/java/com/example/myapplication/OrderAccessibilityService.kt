@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.util.LinkedHashSet
+import com.example.myapplication.EtaReplySendPolicy.HoldReason as EtaHold
 
 class A2 : AccessibilityService() {
 
@@ -32,9 +33,7 @@ class A2 : AccessibilityService() {
         private const val MAX_MENTION_ATTEMPTS = 2
         private val MENTION_RETRY_DELAY_MS = BuildConfig.MENTION_RETRY_DELAY_MS
         private val MENTION_SELECTED_SETTLE_MS = BuildConfig.MENTION_SELECTED_SETTLE_MS
-        private const val SEND_AFTER_ETA_PASTE_DELAY_MS = 90L
-        private const val CAR_CARD_AFTER_REPLY_DELAY_MS = 350L
-        private const val CAR_CARD_SEND_DELAY_MS = 240L
+        private const val ETA_REPLY_NODE_LIMIT: Int = 180
         private const val FOREGROUND_EVIDENCE_INTERVAL_MS = 1_200L
         private const val FOREGROUND_EVIDENCE_NODE_LIMIT = 260
         private const val FOREGROUND_EVIDENCE_TEXT_LIMIT = 90
@@ -43,6 +42,11 @@ class A2 : AccessibilityService() {
         var currentProcessingOrderId: String = ""
         var isProcessingTag = false 
         var lastJumpRequestedAtMs: Long = 0L
+            set(value: Long) {
+                field = value
+                jumpGeneration++
+            }
+        private var jumpGeneration: Long = 0L
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
@@ -66,7 +70,7 @@ class A2 : AccessibilityService() {
                     targetOrderId,
                     WireLog.stage({ "line_event_accepted" }, WireLog.S_LINE_EVENT_ACCEPTED)
                 )
-                waitForLineInputAndExecute(targetOrderId)
+                waitForLineInputAndExecute(targetOrderId, jumpGeneration)
             }
         }
     }
@@ -348,31 +352,31 @@ class A2 : AccessibilityService() {
         return false
     }
 
-    private fun waitForLineInputAndExecute(orderId: String, attempt: Int = 0) {
+    private fun waitForLineInputAndExecute(orderId: String, etaJump: Long, attempt: Int = 0): Unit {
         val root = rootInActiveWindow
         if (root != null && findEditText(root) != null) {
             OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ WireLog.dbg("line", "input", "found") }, WireLog.S_LINE_INPUT_FOUND), "attempt=$attempt")
-            waitForLineBottomAndExecute(orderId)
+            waitForLineBottomAndExecute(orderId, etaJump)
             return
         }
 
         if (attempt >= LINE_INPUT_RETRY_LIMIT) {
             OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "line_input_timeout" }, WireLog.S_LINE_INPUT_TIMEOUT), "attempt=$attempt")
             logLineJumpDiagnostic(orderId, root, attempt)
-            executeStrictAutomation(root, orderId)
+            executeStrictAutomation(root, orderId, etaJump)
             return
         }
 
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            waitForLineInputAndExecute(orderId, attempt + 1)
+            waitForLineInputAndExecute(orderId, etaJump, attempt + 1)
         }, LINE_INPUT_RETRY_DELAY_MS)
     }
 
-    private fun waitForLineBottomAndExecute(orderId: String) {
+    private fun waitForLineBottomAndExecute(orderId: String, etaJump: Long): Unit {
         val root = rootInActiveWindow
         if (root == null || findEditText(root) == null) {
             OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "line_bottom_force_failed" }, WireLog.S_LINE_BOTTOM_FORCE_FAILED), "missing_input=true")
-            executeStrictAutomation(root, orderId)
+            executeStrictAutomation(root, orderId, etaJump)
             return
         }
 
@@ -382,7 +386,7 @@ class A2 : AccessibilityService() {
             WireLog.stage({ "line_bottom_forced" }, WireLog.S_LINE_BOTTOM_FORCED),
             "scrolled=$scrolled"
         )
-        executeStrictAutomation(rootInActiveWindow ?: root, orderId)
+        executeStrictAutomation(rootInActiveWindow ?: root, orderId, etaJump)
     }
 
     private fun logLineEventDiagnostic(orderId: String, event: AccessibilityEvent, now: Long) {
@@ -536,7 +540,7 @@ class A2 : AccessibilityService() {
         return false
     }
 
-    private fun executeStrictAutomation(root: AccessibilityNodeInfo?, orderId: String) {
+    private fun executeStrictAutomation(root: AccessibilityNodeInfo?, orderId: String, etaJump: Long): Unit {
         if (!OrderRepository.isAutomaticSendingAllowed()) {
             OrderRepository.recordAutomationTiming(
                 orderId,
@@ -626,7 +630,7 @@ class A2 : AccessibilityService() {
                                     scanCount = scanCount,
                                     extra = "matched=${nodeLabel(menuOption)}"
                                 )
-                                fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot)
+                                fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot, etaJump)
                                 return
                             }
                             
@@ -643,7 +647,7 @@ class A2 : AccessibilityService() {
                                         scanCount = scanCount,
                                         extra = "input=${safeLog(inputText, 80)}"
                                     )
-                                    holdWithCurrentInput(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot, "mention_duplicate_at")
+                                    holdWithCurrentInput(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot, "mention_duplicate_at", etaJump)
                                     return@postDelayed
                                 }
                                 if (!inputText.trimStart().startsWith("@") || inputText.trim() == "@") {
@@ -656,7 +660,7 @@ class A2 : AccessibilityService() {
                                         scanCount = scanCount,
                                         extra = "input=${safeLog(inputText, 80)}"
                                      )
-                                     fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot)
+                                     fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot, etaJump)
                                      return@postDelayed
                                  }
                                   if (mentionOnly) {
@@ -673,7 +677,7 @@ class A2 : AccessibilityService() {
                                   cm.setPrimaryClip(ClipData.newPlainText("road", roadPart))
                                  finalInput?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
                                 OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "road_pasted" }, WireLog.S_ROAD_PASTED), "withMention=true")
-                                waitForApiAndFinalize(orderId, group)
+                                waitForApiAndFinalize(orderId, group, etaJump)
                             }, MENTION_SELECTED_SETTLE_MS)
                         } else {
                             if (scanCount >= MENTION_MENU_SCAN_LIMIT) {
@@ -685,7 +689,7 @@ class A2 : AccessibilityService() {
                                     root = rootInActiveWindow ?: currentRoot,
                                     scanCount = scanCount
                                 )
-                                fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot)
+                                fallbackMentionTextAndContinue(orderId, group, dispatcher, rootInActiveWindow ?: currentRoot, etaJump)
                             } else {
                                 if (scanCount == MENTION_FALLBACK_SCAN_THRESHOLD) {
                                     sendMentionTrace(
@@ -721,7 +725,7 @@ class A2 : AccessibilityService() {
             cm.setPrimaryClip(ClipData.newPlainText("road", roadPart))
             inputNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "road_pasted" }, WireLog.S_ROAD_PASTED), "withMention=false")
-            waitForApiAndFinalize(orderId, group)
+            waitForApiAndFinalize(orderId, group, etaJump)
         }
     }
 
@@ -741,7 +745,8 @@ class A2 : AccessibilityService() {
     private fun retryMentionAutomation(
         orderId: String,
         root: AccessibilityNodeInfo?,
-        reason: String
+        reason: String,
+        etaJump: Long
     ): Boolean {
         if (mentionRetryOrderId != orderId) {
             mentionRetryOrderId = orderId
@@ -763,7 +768,7 @@ class A2 : AccessibilityService() {
             "retry=$mentionRetryCount; reason=$reason"
         )
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            executeStrictAutomation(rootInActiveWindow ?: currentRoot, orderId)
+            executeStrictAutomation(rootInActiveWindow ?: currentRoot, orderId, etaJump)
         }, MENTION_RETRY_DELAY_MS)
         return true
     }
@@ -772,10 +777,11 @@ class A2 : AccessibilityService() {
         orderId: String,
         group: String,
         dispatcher: String,
-        root: AccessibilityNodeInfo?
-    ) {
+        root: AccessibilityNodeInfo?,
+        etaJump: Long
+    ): Unit {
         val input = root?.let { findEditText(it) } ?: rootInActiveWindow?.let { findEditText(it) }
-        if (retryMentionAutomation(orderId, root ?: rootInActiveWindow, "mention_auto_failed")) {
+        if (retryMentionAutomation(orderId, root ?: rootInActiveWindow, "mention_auto_failed", etaJump)) {
             return
         }
         if (OrderRepository.activeMentionOnly) {
@@ -792,7 +798,7 @@ class A2 : AccessibilityService() {
             WireLog.stage({ "mention_retry_failed_hold" }, WireLog.S_MENTION_RETRY_FAILED_HOLD),
             "attempts=$MAX_MENTION_ATTEMPTS; reason=mention_auto_failed"
         )
-        stopWithUnverifiedMention(orderId, group, dispatcher, root, "mention_auto_failed")
+        stopWithUnverifiedMention(orderId, group, dispatcher, root, "mention_auto_failed", etaJump)
     }
 
     private fun holdWithCurrentInput(
@@ -800,8 +806,9 @@ class A2 : AccessibilityService() {
         group: String,
         dispatcher: String,
         root: AccessibilityNodeInfo?,
-        reason: String
-    ) {
+        reason: String,
+        etaJump: Long
+    ): Unit {
         sendMentionTrace(
             reason = "${reason}_hold_current_input",
             orderId = orderId,
@@ -810,7 +817,7 @@ class A2 : AccessibilityService() {
             root = root ?: rootInActiveWindow,
             scanCount = 0
         )
-        if (retryMentionAutomation(orderId, root ?: rootInActiveWindow, reason)) {
+        if (retryMentionAutomation(orderId, root ?: rootInActiveWindow, reason, etaJump)) {
             return
         }
         OrderRepository.recordAutomationTiming(
@@ -824,110 +831,338 @@ class A2 : AccessibilityService() {
         finalizeTask(orderId)
     }
 
-    private fun waitForApiAndFinalize(orderId: String, group: String) {
-        if (!OrderRepository.isAutomaticSendingAllowed()) {
-            OrderRepository.activeHoldForReview = true
-            OrderRepository.recordAttemptSendResult(orderId, "held", "automation_disabled")
-            finalizeTask(orderId)
+    private var etaReplyAttempt: EtaReplySendPolicy? = null
+
+    private fun waitForApiAndFinalize(orderId: String, group: String, etaJump: Long): Unit {
+        val identity: EtaReplySendPolicy.Identity = EtaReplySendPolicy.Identity(orderId, group, etaJump)
+        if (!matchesEtaReplyIdentity(identity)) {
+            logEtaReply(EtaHold.STALE_ATTEMPT)
             return
         }
+        if (etaReplyAttempt?.identity == identity) return
+        val attempt: EtaReplySendPolicy = EtaReplySendPolicy(identity)
+        etaReplyAttempt = attempt
         if (OrderRepository.activeMentionOnly) {
+            attempt.finish()
             OrderRepository.recordAttemptSendResult(orderId, "jump_only", "mention_only")
             finalizeTask(orderId)
             return
         }
-        if (!OrderRepository.isNoMentionGroup(group) &&
-            !OrderRepository.activeMentionVerified &&
-            !OrderRepository.activeHoldForReview
-        ) {
-            stopWithUnverifiedMention(
-                orderId = orderId,
-                group = group,
-                dispatcher = OrderRepository.activeDispatcher,
-                root = rootInActiveWindow,
-                reason = "mention_not_verified_before_send"
-            )
+        if (!OrderRepository.isAutomaticSendingAllowed()) {
+            finishEtaReply(attempt, EtaHold.AUTOMATION_DISABLED)
             return
         }
-        val startTime = System.currentTimeMillis()
+
+        val startedAt: Long = android.os.SystemClock.elapsedRealtime()
+        val handler: android.os.Handler = android.os.Handler(android.os.Looper.getMainLooper())
         OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "eta_wait_started" }, WireLog.S_ETA_WAIT_STARTED))
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        
-        val checkApi = object : Runnable {
-            override fun run() {
-                val elapsed = System.currentTimeMillis() - startTime
-                if (!OrderRepository.isEtaDecisionReady(orderId) &&
-                    elapsed >= OrderRepository.ETA_DECISION_TIMEOUT_MS
-                ) {
-                    OrderRepository.completeEtaFailure(orderId, "decision_timeout_${elapsed}ms")
-                }
-                val etaText = OrderRepository.etaTextForOrder(orderId)
-                if (etaText != null) {
-                    val etaSource = OrderRepository.etaSourceForOrder(orderId)
-                    val etaPart = " $etaText"
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("eta", etaPart))
-                    
-                    val input = findEditText(rootInActiveWindow ?: return)
-                    input?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-                    val afterEtaPasteText = input?.text?.toString().orEmpty()
-                    if (afterEtaPasteText.trimStart().startsWith("@@")) {
-                        sendInputStateDiagnostic(
-                            orderId = orderId,
-                            reason = "double_at_before_send",
-                            inputText = afterEtaPasteText
-                        )
-                        OrderRepository.activeHoldForReview = true
+        val checkEta: Runnable = object : Runnable {
+            override fun run(): Unit {
+                if (!attempt.waitingForEta || !requireCurrentEtaReply(attempt)) return
+                var eta: String? = OrderRepository.etaTextForOrder(orderId)
+                if (eta == null && android.os.SystemClock.elapsedRealtime() - startedAt >= OrderRepository.ETA_DECISION_TIMEOUT_MS) {
+                    OrderRepository.completeEtaFailure(orderId, "decision_timeout")
+                    eta = OrderRepository.etaTextForOrder(orderId)
+                    if (eta == null) {
+                        finishEtaReply(attempt, EtaHold.ETA_UNAVAILABLE)
+                        return
                     }
-                    OrderRepository.recordAutomationTiming(
-                        orderId,
-                        WireLog.stage({ "eta_pasted" }, WireLog.S_ETA_PASTED),
-                        "source=$etaSource; hold=${OrderRepository.activeHoldForReview}; value=${etaText.take(20)}"
-                    )
-                    OrderRepository.sendLogToServer(
-                        WireLog.ETA_REPLY_PREPARED,
-                        "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}; hold=${OrderRepository.activeHoldForReview}"
-                    )
-                    
-                    if (!OrderRepository.isDebugMode && !OrderRepository.activeHoldForReview) {
-                        handler.postDelayed({
-                            val clicked = findSendButton(rootInActiveWindow ?: return@postDelayed)
-                                ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-                            OrderRepository.recordAutomationTiming(orderId, WireLog.stage({ "send_clicked" }, WireLog.S_SEND_CLICKED), "clicked=$clicked")
-                            OrderRepository.recordAttemptSendResult(
-                                orderId = orderId,
-                                sendResult = if (clicked) "auto_reply_sent" else "send_button_not_found",
-                                holdReason = if (clicked) "" else "send_button_not_found"
-                            )
-                            OrderRepository.sendLogToServer(
-                                WireLog.ETA_REPLY_SENT,
-                                "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}; clicked=$clicked"
-                            )
-                            sendCarCardFinal(group, orderId)
-                        }, SEND_AFTER_ETA_PASTE_DELAY_MS)
-                    } else {
-                        val holdReason = if (OrderRepository.isDebugMode) {
-                            WireLog.reason({ "debug_mode" }, WireLog.R_DEBUG_MODE)
-                        } else {
-                            WireLog.reason({ "active_hold_for_review" }, WireLog.R_ACTIVE_HOLD_FOR_REVIEW)
-                        }
-                        OrderRepository.recordAttemptSendResult(
-                            orderId,
-                            WireLog.reason({ WireLog.dbg("prefill", "hold") }, WireLog.R_PREFILL_HOLD),
-                            holdReason
-                        )
-                        OrderRepository.sendLogToServer(
-                            WireLog.ETA_REPLY_HELD,
-                            "order_id=${orderId.take(80)}; value=$etaText; source=$etaSource; group=${group.take(80)}"
-                        )
-                        finalizeTask(orderId)
-                    }
-                } else {
-                    handler.postDelayed(this, 50)
                 }
+                if (eta == null) scheduleEtaReply(attempt, handler, this, 50L)
+                else prepareEtaReply(attempt, handler, eta)
             }
         }
-        handler.post(checkApi)
+        scheduleEtaReply(attempt, handler, checkEta)
+    }
+
+    private fun matchesEtaReplyIdentity(identity: EtaReplySendPolicy.Identity): Boolean =
+        identity.orderId.isNotBlank() && identity.group.isNotBlank() && identity.jumpGeneration > 0L &&
+            identity.jumpGeneration == jumpGeneration && identity.orderId == currentProcessingOrderId &&
+            identity.group == OrderRepository.activeGroupName && !isTaskPending && !isProcessingTag &&
+            identity.orderId != OrderRepository.lastProcessedOrderId
+
+    private fun requireCurrentEtaReply(attempt: EtaReplySendPolicy): Boolean {
+        if (etaReplyAttempt === attempt && matchesEtaReplyIdentity(attempt.identity)) return true
+        if (attempt.finish()) logEtaReply(EtaHold.STALE_ATTEMPT)
+        return false
+    }
+
+    private fun etaReplyAuthority(mentionRequired: Boolean): EtaHold? = when {
+        !OrderRepository.isAutomaticSendingAllowed() || OrderRepository.activeMentionOnly -> EtaHold.AUTOMATION_DISABLED
+        OrderRepository.isDebugMode -> EtaHold.DEBUG_MODE
+        OrderRepository.activeHoldForReview -> EtaHold.REVIEW_REQUIRED
+        mentionRequired && !OrderRepository.activeMentionVerified -> EtaHold.MENTION_UNVERIFIED
+        else -> null
+    }
+
+    private fun prepareEtaReply(attempt: EtaReplySendPolicy, handler: android.os.Handler, eta: String): Unit {
+        val mentionRequired: Boolean = !OrderRepository.isNoMentionGroup(attempt.identity.group)
+        val initialAuthority: EtaHold? = etaReplyAuthority(mentionRequired)
+        // Existing debug/risk holds allow preparing an exact draft for manual review only.
+        if (initialAuthority != null && initialAuthority != EtaHold.DEBUG_MODE && initialAuthority != EtaHold.REVIEW_REQUIRED) {
+            finishEtaReply(attempt, initialAuthority)
+            return
+        }
+        val road: String = OrderRepository.activeRoadName
+        val dispatcher: String = OrderRepository.activeDispatcher
+        if (road.isBlank() || eta.isBlank()) {
+            finishEtaReply(attempt, if (eta.isBlank()) EtaHold.ETA_UNAVAILABLE else EtaHold.DRAFT_MISMATCH)
+            return
+        }
+        val expectedBefore: String = when {
+            !mentionRequired -> " " + road
+            OrderRepository.activeMentionVerified && dispatcher.isNotBlank() -> "@" + dispatcher + " " + road
+            initialAuthority == EtaHold.REVIEW_REQUIRED -> road.trim() // Existing unverified-mention manual fallback.
+            else -> {
+                finishEtaReply(attempt, EtaHold.MENTION_UNVERIFIED)
+                return
+            }
+        }
+        val before: EtaComposer = readEtaComposer(attempt) ?: return
+        if (before.draft != expectedBefore) {
+            finishEtaReply(attempt, EtaHold.DRAFT_MISMATCH)
+            return
+        }
+        val append: String = " " + eta
+        val accepted: Boolean = try {
+            val clipboard: ClipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("eta", append))
+            if (!requireCurrentEtaReply(attempt)) return
+            if (!attempt.startPaste(android.os.SystemClock.elapsedRealtime())) return
+            before.input.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        } catch (_: RuntimeException) {
+            finishEtaReply(attempt, EtaHold.PASTE_FAILED)
+            return
+        }
+        if (!accepted) {
+            finishEtaReply(attempt, EtaHold.PASTE_REJECTED)
+            return
+        }
+        attempt.recordPasteAccepted(System.currentTimeMillis())
+        if (initialAuthority != null) {
+            finishEtaReply(attempt, initialAuthority)
+            return
+        }
+        val draft: EtaReplyDraft = EtaReplyDraft(before.windowId, expectedBefore, expectedBefore + append, road, dispatcher, eta, mentionRequired)
+        val checkDraft: Runnable = object : Runnable {
+            override fun run(): Unit = sendEtaIfCurrent(attempt, draft, handler, this)
+        }
+        scheduleEtaReply(attempt, handler, checkDraft)
+    }
+
+    private data class EtaReplyDraft(
+        val windowId: Int,
+        val before: String,
+        val expected: String,
+        val road: String,
+        val dispatcher: String,
+        val eta: String,
+        val mentionRequired: Boolean
+    )
+
+    private fun sendEtaIfCurrent(
+        attempt: EtaReplySendPolicy,
+        draft: EtaReplyDraft,
+        handler: android.os.Handler,
+        callback: Runnable
+    ): Unit {
+        if (!attempt.waitingForDraft || !requireCurrentEtaReply(attempt)) return
+        val now: Long = android.os.SystemClock.elapsedRealtime()
+        if (!attempt.mayStartClick(now)) {
+            finishEtaReply(attempt, EtaHold.DEADLINE)
+            return
+        }
+        val composer: EtaComposer = readEtaComposer(attempt) ?: return
+        if (composer.windowId != draft.windowId) {
+            finishEtaReply(attempt, EtaHold.WRONG_WINDOW)
+            return
+        }
+        if (!requireCurrentEtaReply(attempt)) return
+        val failure: EtaHold? = etaReplyAuthority(draft.mentionRequired)
+        if (failure != null) {
+            finishEtaReply(attempt, failure)
+            return
+        }
+        if (OrderRepository.activeRoadName != draft.road ||
+            OrderRepository.activeDispatcher != draft.dispatcher ||
+            OrderRepository.etaTextForOrder(attempt.identity.orderId) != draft.eta ||
+            OrderRepository.isNoMentionGroup(attempt.identity.group) == draft.mentionRequired
+        ) {
+            finishEtaReply(attempt, EtaHold.STALE_ATTEMPT)
+            return
+        }
+
+        if (composer.draft != draft.expected) {
+            if (composer.draft != draft.before) {
+                finishEtaReply(attempt, EtaHold.DRAFT_MISMATCH)
+                return
+            }
+            val remaining: Long = EtaReplySendPolicy.DEADLINE_MS - attempt.elapsed(android.os.SystemClock.elapsedRealtime())
+            if (remaining <= 0L) finishEtaReply(attempt, EtaHold.DEADLINE)
+            else scheduleEtaReply(attempt, handler, callback, minOf(remaining, EtaReplySendPolicy.DRAFT_POLL_MS))
+            return
+        }
+        val button: AccessibilityNodeInfo = composer.send ?: run {
+            finishEtaReply(attempt, EtaHold.SEND_UNAVAILABLE)
+            return
+        }
+        if (!attempt.claimClick(android.os.SystemClock.elapsedRealtime())) {
+            finishEtaReply(attempt, EtaHold.DEADLINE)
+            return
+        }
+        val clicked: Boolean = try {
+            button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        } catch (_: RuntimeException) {
+            attempt.recordClickReturn(System.currentTimeMillis(), false)
+            finishEtaReply(attempt, EtaHold.CLICK_FAILED)
+            return
+        }
+        val elapsed: Long = attempt.elapsed(android.os.SystemClock.elapsedRealtime())
+        attempt.recordClickReturn(System.currentTimeMillis(), clicked)
+        val outcome: EtaHold? = when {
+            elapsed > EtaReplySendPolicy.DEADLINE_MS -> EtaHold.CLICK_OVERRUN
+            !clicked -> EtaHold.CLICK_REJECTED
+            else -> null
+        }
+        finishEtaReply(attempt, outcome, elapsed)
+    }
+
+    private fun scheduleEtaReply(
+        attempt: EtaReplySendPolicy,
+        handler: android.os.Handler,
+        callback: Runnable,
+        delay: Long = 0L
+    ): Unit {
+        val scheduled: Boolean = try {
+            handler.postDelayed(callback, delay)
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!scheduled) finishEtaReply(attempt, EtaHold.SCHEDULE_FAILED)
+    }
+
+    private fun finishEtaReply(attempt: EtaReplySendPolicy, reason: EtaHold?, elapsed: Long? = null): Unit {
+        if (!requireCurrentEtaReply(attempt) || !attempt.finish()) return
+        val result: String = if (reason == null) "auto_reply_sent" else
+            WireLog.reason({ WireLog.dbg("prefill", "hold") }, WireLog.R_PREFILL_HOLD)
+        logEtaReply(reason, elapsed)
+        emitEtaReplyEffects(attempt, reason)
+        OrderRepository.recordAttemptSendResult(attempt.identity.orderId, result, reason?.code.orEmpty())
+        finalizeTask(attempt.identity.orderId)
+    }
+
+    /** Preserve timing/report consumers, without doing logging work within the click budget. */
+    private fun emitEtaReplyEffects(attempt: EtaReplySendPolicy, reason: EtaHold?): Unit {
+        val orderId: String = attempt.identity.orderId
+        val pasteAt: Long? = attempt.pasteAcceptedAtWallMs
+        if (pasteAt != null) {
+            OrderRepository.recordAutomationTiming(
+                orderId, WireLog.stage({ "eta_pasted" }, WireLog.S_ETA_PASTED), occurredAt = pasteAt
+            )
+            OrderRepository.sendLogToServer(WireLog.ETA_REPLY_PREPARED, "prepared=true")
+        }
+        val click: EtaReplySendPolicy.ClickObservation? = attempt.clickObservation
+        if (click != null) {
+            val detail: String = "clicked=" + click.accepted
+            OrderRepository.recordAutomationTiming(
+                orderId, WireLog.stage({ "send_clicked" }, WireLog.S_SEND_CLICKED), detail, click.returnedAtWallMs
+            )
+            OrderRepository.sendLogToServer(WireLog.ETA_REPLY_SENT, detail)
+        }
+        if (reason != null) OrderRepository.sendLogToServer(WireLog.ETA_REPLY_HELD, "reason=" + reason.code)
+    }
+
+    private fun logEtaReply(reason: EtaHold?, elapsed: Long? = null): Unit {
+        val code: String = reason?.code ?: "sent"
+        Log.i("EtaReply", if (elapsed == null) code else code + " elapsed_ms=" + elapsed)
+    }
+
+    private data class EtaComposer(
+        val windowId: Int,
+        val input: AccessibilityNodeInfo,
+        val draft: String,
+        val send: AccessibilityNodeInfo?
+    )
+
+    private sealed interface EtaComposerRead {
+        data class Ready(val composer: EtaComposer) : EtaComposerRead
+        data class Unavailable(val reason: EtaHold) : EtaComposerRead
+    }
+
+    private fun readEtaComposer(attempt: EtaReplySendPolicy): EtaComposer? {
+        val observation: EtaComposerRead = try {
+            inspectEtaComposer(attempt.identity.group)
+        } catch (_: RuntimeException) {
+            EtaComposerRead.Unavailable(EtaHold.SNAPSHOT_FAILED)
+        }
+        return when (observation) {
+            is EtaComposerRead.Ready -> observation.composer
+            is EtaComposerRead.Unavailable -> {
+                finishEtaReply(attempt, observation.reason)
+                null
+            }
+        }
+    }
+
+    private fun inspectEtaComposer(group: String): EtaComposerRead {
+        val root: AccessibilityNodeInfo = rootInActiveWindow ?: return EtaComposerRead.Unavailable(EtaHold.ROOT_UNAVAILABLE)
+        if (root.packageName?.toString() != LINE_PACKAGE_NAME) return EtaComposerRead.Unavailable(EtaHold.WRONG_PACKAGE)
+        val window: android.view.accessibility.AccessibilityWindowInfo =
+            root.window ?: return EtaComposerRead.Unavailable(EtaHold.WRONG_WINDOW)
+        val windowId: Int = root.windowId
+        if (windowId < 0 || window.id != windowId || !window.isActive ||
+            window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION ||
+            group.equals("LINE", ignoreCase = true) || window.title?.toString() != group
+        ) return EtaComposerRead.Unavailable(EtaHold.WRONG_WINDOW)
+
+        val frame: android.graphics.Rect = android.graphics.Rect()
+        window.getBoundsInScreen(frame)
+        if (frame.isEmpty) return EtaComposerRead.Unavailable(EtaHold.WRONG_WINDOW)
+        val headerBottom: Int = frame.top + frame.height() / 4
+        val queue: ArrayDeque<AccessibilityNodeInfo> = ArrayDeque()
+        val headings: MutableList<String?> = mutableListOf()
+        val inputs: MutableList<AccessibilityNodeInfo> = mutableListOf()
+        val buttons: MutableList<AccessibilityNodeInfo> = mutableListOf()
+        queue.add(root)
+        var visited: Int = 0
+        while (queue.isNotEmpty()) {
+            if (++visited > ETA_REPLY_NODE_LIMIT) return EtaComposerRead.Unavailable(EtaHold.SNAPSHOT_FAILED)
+            val node: AccessibilityNodeInfo = queue.removeFirst()
+            if (node.windowId != windowId || node.packageName?.toString() != LINE_PACKAGE_NAME ||
+                !node.isVisibleToUser || node.isScrollable || node.collectionInfo != null
+            ) continue
+            val bounds: android.graphics.Rect = etaNodeBounds(node)
+            if (!bounds.isEmpty && android.graphics.Rect.intersects(frame, bounds)) {
+                val heading: Boolean = if (android.os.Build.VERSION.SDK_INT >= 28) node.isHeading
+                    else node.collectionItemInfo?.isHeading == true
+                if (heading && !node.isEditable && bounds.top >= frame.top && bounds.bottom <= headerBottom) {
+                    val text: String? = node.text?.toString()?.takeIf { it.isNotBlank() }
+                    val description: String? = node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                    headings.add(if (text != null && description != null && text != description) null else text ?: description)
+                }
+                if (node.isEditable && node.isEnabled && bounds.top >= headerBottom) inputs.add(node)
+                if (node.isClickable && node.isEnabled && !node.isEditable && bounds.top >= headerBottom) {
+                    val label: String? = node.text?.toString() ?: node.contentDescription?.toString()
+                    if (label == "傳送" || label == "發送" || label == "Send") buttons.add(node)
+                }
+            }
+            for (index: Int in 0 until node.childCount) node.getChild(index)?.let(queue::addLast)
+        }
+        if (headings.singleOrNull() != group) return EtaComposerRead.Unavailable(EtaHold.HEADER_UNVERIFIED)
+        val input: AccessibilityNodeInfo = inputs.singleOrNull() ?: return EtaComposerRead.Unavailable(EtaHold.COMPOSER_UNAVAILABLE)
+        val draft: String = input.text?.toString() ?: return EtaComposerRead.Unavailable(EtaHold.DRAFT_UNREADABLE)
+        val inputBounds: android.graphics.Rect = etaNodeBounds(input)
+        val send: AccessibilityNodeInfo? = buttons.singleOrNull { button ->
+            val bounds: android.graphics.Rect = etaNodeBounds(button)
+            bounds.left >= inputBounds.right && bounds.top < inputBounds.bottom && bounds.bottom > inputBounds.top
+        }
+        return EtaComposerRead.Ready(EtaComposer(windowId, input, draft, send))
+    }
+
+    private fun etaNodeBounds(node: AccessibilityNodeInfo): android.graphics.Rect {
+        val bounds: android.graphics.Rect = android.graphics.Rect()
+        node.getBoundsInScreen(bounds)
+        return bounds
     }
 
     private fun stopWithUnverifiedMention(
@@ -935,8 +1170,9 @@ class A2 : AccessibilityService() {
         group: String,
         dispatcher: String,
         root: AccessibilityNodeInfo?,
-        reason: String
-    ) {
+        reason: String,
+        etaJump: Long
+    ): Unit {
         sendMentionTrace(
             reason = "${reason}_${WireLog.reason({ WireLog.dbg("manual", "payload", "hold") }, WireLog.R_MANUAL_PAYLOAD_HOLD)}",
             orderId = orderId,
@@ -954,39 +1190,12 @@ class A2 : AccessibilityService() {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, fallbackText)
         }
         input?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, argsName)
-        waitForApiAndFinalize(orderId, group)
+        waitForApiAndFinalize(orderId, group, etaJump)
     }
 
     private fun hasSuggestionMenu(root: AccessibilityNodeInfo): Boolean {
         val nodes = root.findAccessibilityNodeInfosByViewId("jp.naver.line.android:id/suggestion_list")
         return nodes.isNotEmpty() || root.findAccessibilityNodeInfosByText("選擇標記對象").isNotEmpty()
-    }
-
-    private fun sendCarCardFinal(group: String, orderId: String) {
-        if (!OrderRepository.isAutomaticSendingAllowed()) {
-            finalizeTask(orderId)
-            return
-        }
-        val carCard = OrderRepository.getCarCard(group)
-        if (carCard.isEmpty()) { finalizeTask(orderId); return }
-        
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("card", carCard))
-            val input = findEditText(rootInActiveWindow ?: return@postDelayed)
-            input?.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-            
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (!OrderRepository.isAutomaticSendingAllowed()) {
-                    finalizeTask(orderId)
-                    return@postDelayed
-                }
-                findSendButton(rootInActiveWindow ?: return@postDelayed)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                finalizeTask(orderId)
-                val cmClear = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cmClear.setPrimaryClip(ClipData.newPlainText("", ""))
-            }, CAR_CARD_SEND_DELAY_MS)
-        }, CAR_CARD_AFTER_REPLY_DELAY_MS)
     }
 
     private fun finalizeTask(orderId: String) {
@@ -1211,15 +1420,6 @@ class A2 : AccessibilityService() {
             val n = queue.removeAt(0)
             if (n.className?.toString()?.contains("EditText") == true) return n
             for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
-        }
-        return null
-    }
-
-    private fun findSendButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val targets = listOf("傳送", "發送", "Send")
-        for (t in targets) {
-            val list = root.findAccessibilityNodeInfosByText(t)
-            if (list.isNotEmpty()) return list[0]
         }
         return null
     }

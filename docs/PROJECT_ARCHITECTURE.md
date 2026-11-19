@@ -93,7 +93,8 @@ Key Android responsibilities:
 | Notification ingestion | `OrderNotificationService.kt`, `NotificationTextSelector.kt` | A1 reads current and historic message envelopes separately on API 24+, then passes text to the existing candidate selector and evidence paths. |
 | Parser and risk policy | `OrderParser.kt`, `OrderAutomationPolicy.kt`, `NotificationNoisePolicy.kt` | Extract pickup/dropoff/time/order type and block risky automation cases. |
 | Identity and mention | `NotificationIdentityResolver.kt`, `NotificationMentionPolicy.kt` | Resolve monitored groups, dispatchers, user tag mention evidence. |
-| Automation | `OrderAccessibilityService.kt` | Jump to LINE, force scroll to bottom, mention dispatcher, send ETA/bid text, hold on risky input. |
+| Automation | `OrderAccessibilityService.kt` (A2) | Navigate to LINE, preserve native mentions, read a fresh active chat/composer, append ETA, and perform at most one guarded send. No automatic vehicle-card effect. |
+| ETA reply attempt | `EtaReplySendPolicy.kt` | Track typed jump identity, paste start, the inclusive 200 ms monotonic deadline, and one-shot click claim/completion. A2 supplies time and owns all Android snapshots, scheduling, paste, click, and hold reporting. |
 | Location | `TrackingService.kt` | Upload location and motion data for route repair, OD, and future behavior analysis. |
 | Runtime UI consumption | `OrderRepository.kt` | Poll backend runtime order states and remove assigned/expired/unavailable orders from grid. |
 
