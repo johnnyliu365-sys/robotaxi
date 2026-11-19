@@ -1,7 +1,7 @@
 # 01 — Confirmed ETA and Hold Gate for Automatic Car-Card Send
 
 - **Ticket ID:** RTX-AUTO-SAFETY-001
-- **Status:** APPROVED / READY TO RESUME — product approval 2026-08-03, next-ticket continuation 2026-10-30, test-seam procedure approval 2026-11-18 Asia/Taipei
+- **Status:** SUPERSEDED — 2026-11-19 Asia/Taipei. Replaced by [RTX-ETA-REPLY-001](../eta-single-send/01-eta-single-send.md). Do not resume or integrate the old car-card candidate.
 - **Specification:** SPEC-RTX-AUTO-SAFETY-001
 - **Change record:** RCL-2026-08-03-011
 - **Current owner:** wayfinder-spec

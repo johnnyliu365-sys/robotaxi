@@ -45,8 +45,7 @@
 
 ## RCL-2026-08-03-011 — Car-card send safety
 
-- **Status:** Approved — implementation authorization is limited to
-  `RTX-AUTO-SAFETY-001`.
+- **Status:** Superseded by `RCL-2026-11-19-016`. The previous implementation authorization is ended.
 - **Approval:** Project owner, 2026-08-03 Asia/Taipei.
 - **Decision:** Automatic car-card effects require confirmed ETA send plus
   current non-debug, non-held, server-authorized state at every delayed effect.
@@ -118,3 +117,9 @@
   13-dimensional tensor content, `.npy` output, `v12` artifact name,
   A-machine `watch_dog.py`, deployment, real network configuration, and real
   Telegram credentials.
+
+## RCL-2026-11-19-016 — ETA reply is the only automatic send
+
+- **Status / decision:** Approved and authorized for local implementation dispatch by the project owner on 2026-11-19 Asia/Taipei, GitHub issue #3. Replaces the automatic car-card policy in `RCL-2026-08-03-011`; preserve the historical artifacts without resuming their implementation.
+- **New rule:** From ETA reply paste initiation to a successful single send click, offline eligible paths must complete within 200 ms and never perform a car-card paste or second send. Wrong group, unsafe state, unreadable or mismatched content, or deadline expiry must not click Send. Validate P95, P99, maximum and operation success rate offline before device verification.
+- **Specification / ticket:** [SPEC-RTX-ETA-REPLY-001](specs/eta-single-send.md) / [RTX-ETA-REPLY-001](tickets/eta-single-send/01-eta-single-send.md). Android outbound reply only; no change to parser, ETA computation, incoming car-card classification, or other runtimes.

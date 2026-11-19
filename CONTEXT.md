@@ -63,6 +63,7 @@ The product and behavior baseline is described in
 - Automation uses one combined road-or-landmark keyword plus ETA. MW sends it
   without a dispatcher mention; non-MW uses a real LINE mention only where the
   automation rule requires one.
+- Approved outbound rule (2026-11-19): ETA reply is the only automatic send; no automatic car-card paste or second send. The offline 200 ms and safety contract is [SPEC-RTX-ETA-REPLY-001](doc/specs/eta-single-send.md). This is intended behavior; the baseline still has the old car-card effect until this ticket is implemented.
 - Tagged-mention reminders are separate from the order grid.
 
 Detailed contracts: [docs/PROJECT_ARCHITECTURE.md](docs/PROJECT_ARCHITECTURE.md),

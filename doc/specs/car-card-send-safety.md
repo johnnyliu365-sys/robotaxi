@@ -1,7 +1,7 @@
 # Car-Card Send Safety: Confirmed ETA and Hold Gate
 
 - **SPEC ID:** SPEC-RTX-AUTO-SAFETY-001
-- **Status:** APPROVED — product contract approved 2026-08-03; scoped test-seam procedure approved 2026-11-18 Asia/Taipei
+- **Status:** SUPERSEDED — 2026-11-19 Asia/Taipei. [SPEC-RTX-ETA-REPLY-001](eta-single-send.md) replaces this historical contract. Do not implement automatic car-card sending.
 - **Owner:** Project owner
 - **Prepared by:** wayfinder-spec
 - **Date:** 2026-08-03 Asia/Taipei

@@ -52,7 +52,7 @@ Required behavior:
 - Do not replace a usable pickup string with an unresolved placeholder unless pickup parsing itself failed.
 - The UI must make the risk visible with the label `上車座標未解析・ETA需人工確認`.
 - The automation may prepare the normal payload so the driver does not lose speed.
-- The automation must not press send or send the car card while this hold is active.
+- The automation must not press send while this hold is active. Automatic car-card paste/send is excluded from every outbound path, including unheld paths; see [ETA single-send specification](../doc/specs/eta-single-send.md).
 - If Google ETA succeeds, the prepared ETA value may be pasted.
 - If Google ETA fails, the selected fallback button value may be pasted.
 
@@ -73,7 +73,6 @@ group_profile_id
 line_group_name
 group_match_mode
 dispatcher_aliases
-car_card
 mention_rule: REQUIRED / FORBIDDEN / OPTIONAL
 automation_mode: ENABLED / OBSERVE_ONLY / JUMP_ONLY / DISABLED
 risk_policy
