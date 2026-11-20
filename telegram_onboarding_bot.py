@@ -6,9 +6,11 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Collection
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Optional, Set
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -34,11 +36,34 @@ def load_local_env():
 load_local_env()
 
 BOT_TOKEN = os.getenv("ONBOARDING_BOT_TOKEN", "").strip()
-OWNER_CHAT_IDS = {
-    item.strip()
-    for item in os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", "")).split(",")
-    if item.strip()
-}
+TELEGRAM_USER_ID_RE = re.compile(r"^[1-9]\d{0,19}$")
+TELEGRAM_CHAT_ID_RE = re.compile(r"^-?\d{1,20}$")
+
+
+def _parse_telegram_ids(raw_value: Optional[str], identifier_pattern: re.Pattern[str]) -> Set[str]:
+    if not raw_value:
+        return set()
+    return {
+        item
+        for item in (part.strip() for part in raw_value.split(","))
+        if identifier_pattern.fullmatch(item)
+    }
+
+
+def parse_telegram_user_ids(raw_value: Optional[str]) -> Set[str]:
+    return _parse_telegram_ids(raw_value, TELEGRAM_USER_ID_RE)
+
+
+def parse_telegram_chat_ids(raw_value: Optional[str]) -> Set[str]:
+    return _parse_telegram_ids(raw_value, TELEGRAM_CHAT_ID_RE)
+
+
+OWNER_USER_IDS = parse_telegram_user_ids(
+    os.getenv("OWNER_TELEGRAM_USER_IDS", os.getenv("OWNER_TELEGRAM_USER_ID", ""))
+)
+OWNER_NOTIFICATION_CHAT_IDS = parse_telegram_chat_ids(
+    os.getenv("OWNER_TELEGRAM_CHAT_ID", os.getenv("TELEGRAM_CHAT_ID", ""))
+)
 OWNER_TELEGRAM_USERNAME = os.getenv("OWNER_TELEGRAM_USERNAME", "").strip().lstrip("@")
 OWNER_DIRECT_URL = os.getenv("OWNER_TELEGRAM_URL", "").strip()
 if not OWNER_DIRECT_URL and OWNER_TELEGRAM_USERNAME:
@@ -72,6 +97,15 @@ DRIVER_GUIDE_PATH = BASE_DIR / "docs" / "DRIVER_APP_SETUP_GUIDE.md"
 API_GUIDE_TEXT_PATH = BASE_DIR / "docs" / "GOOGLE_MAPS_API_SETUP_TEXT.md"
 API_GUIDE_PDF_FILENAME = Path(os.getenv("API_GUIDE_PDF_PATH", "Google_Maps_API.pdf").strip() or "Google_Maps_API.pdf").name
 API_GUIDE_PDF_PATH = BASE_DIR / API_GUIDE_PDF_FILENAME
+
+
+def validate_startup_configuration(bot_token: str, owner_user_ids: Collection[str]) -> None:
+    if not bot_token.strip():
+        raise SystemExit(
+            "Missing ONBOARDING_BOT_TOKEN. Create .env.onboarding.local from .env.onboarding.local.example."
+        )
+    if not owner_user_ids:
+        raise SystemExit("Missing OWNER_TELEGRAM_USER_IDS.")
 
 
 @contextmanager
@@ -509,7 +543,7 @@ def notify_owner_application(app_id):
         f"驗證訊息: {app['verify_message'] or '(none)'}\n"
         f"時間: {app['created_at']}"
     )
-    for owner_chat_id in OWNER_CHAT_IDS:
+    for owner_chat_id in OWNER_NOTIFICATION_CHAT_IDS:
         send_message(owner_chat_id, text, owner_review_keyboard(app_id))
 
 
@@ -524,7 +558,7 @@ def notify_owner_support(user, chat_id, message_text):
         f"時間: {now_text()}\n\n"
         f"留言:\n{message_text}"
     )
-    for owner_chat_id in OWNER_CHAT_IDS:
+    for owner_chat_id in OWNER_NOTIFICATION_CHAT_IDS:
         send_message(owner_chat_id, text)
 
 
@@ -544,7 +578,7 @@ def forward_inbound_message_to_owner(user, chat_id, message):
         f"時間: {now_text()}\n"
         f"Message ID: {message.get('message_id', '')}"
     )
-    for owner_chat_id in OWNER_CHAT_IDS:
+    for owner_chat_id in OWNER_NOTIFICATION_CHAT_IDS:
         send_message(owner_chat_id, summary)
         try:
             tg_api(
@@ -560,7 +594,7 @@ def forward_inbound_message_to_owner(user, chat_id, message):
 
 
 def notify_owner_text(text):
-    for owner_chat_id in OWNER_CHAT_IDS:
+    for owner_chat_id in OWNER_NOTIFICATION_CHAT_IDS:
         send_message(owner_chat_id, text)
 
 
@@ -1126,7 +1160,7 @@ def handle_guide(user, chat_id):
 
 
 def handle_owner_command(user, chat_id, text):
-    if not is_owner(user.get("id"), chat_id):
+    if not is_owner(user.get("id")):
         return False
 
     reply_match = OWNER_REPLY_RE.fullmatch(text.strip())
@@ -1324,12 +1358,27 @@ def handle_user_message(message):
         send_message(chat_id, "已轉給管理員，請等待回覆。也可以使用下方按鈕操作。", main_keyboard())
 
 
-def is_owner(user_id, chat_id):
-    return str(user_id) in OWNER_CHAT_IDS or str(chat_id) in OWNER_CHAT_IDS
+def _normalize_telegram_user_id(user_id: object) -> Optional[str]:
+    if isinstance(user_id, bool):
+        return None
+    if isinstance(user_id, int):
+        candidate = str(user_id)
+    elif isinstance(user_id, str):
+        candidate = user_id.strip()
+    else:
+        return None
+    return candidate if TELEGRAM_USER_ID_RE.fullmatch(candidate) else None
+
+
+def is_owner(user_id: object) -> bool:
+    normalized_user_id = _normalize_telegram_user_id(user_id)
+    return normalized_user_id is not None and normalized_user_id in OWNER_USER_IDS
 
 
 def handle_callback(callback):
     callback_id = callback.get("id")
+    if not callback_id:
+        return
     user = callback.get("from", {})
     message = callback.get("message", {})
     chat = message.get("chat", {})
@@ -1337,7 +1386,7 @@ def handle_callback(callback):
     message_id = message.get("message_id")
     data = callback.get("data", "")
 
-    if not is_owner(user.get("id"), chat_id):
+    if not is_owner(user.get("id")):
         answer_callback(callback_id, "沒有管理權限")
         return
 
@@ -1394,14 +1443,12 @@ def poll_updates():
 
 
 def main():
-    if not BOT_TOKEN:
-        raise SystemExit("Missing ONBOARDING_BOT_TOKEN. Create .env.onboarding.local from .env.onboarding.local.example.")
-    if not OWNER_CHAT_IDS:
-        raise SystemExit("Missing OWNER_TELEGRAM_CHAT_ID.")
+    validate_startup_configuration(BOT_TOKEN, OWNER_USER_IDS)
     init_db()
     print("Robotaxi onboarding bot started")
     print(f"DB: {DB_NAME}")
-    print(f"Owner chat ids: {', '.join(sorted(OWNER_CHAT_IDS))}")
+    print(f"Owner user ids configured: {len(OWNER_USER_IDS)}")
+    print(f"Owner notification chats configured: {len(OWNER_NOTIFICATION_CHAT_IDS)}")
     while True:
         poll_updates()
 

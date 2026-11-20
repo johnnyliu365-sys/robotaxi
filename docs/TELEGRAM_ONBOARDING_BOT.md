@@ -35,11 +35,19 @@ Then fill:
 
 ```text
 ONBOARDING_BOT_TOKEN
+OWNER_TELEGRAM_USER_IDS
 OWNER_TELEGRAM_CHAT_ID
 APK_DOWNLOAD_URL
 ```
 
 Do not share `.env.onboarding.local`.
+
+`OWNER_TELEGRAM_USER_IDS` is the comma-separated list of stable numeric
+Telegram user IDs allowed to run owner commands and approve or reject callback
+buttons. `OWNER_TELEGRAM_CHAT_ID` is a separate outbound notification
+destination. A group chat ID must never be copied into
+`OWNER_TELEGRAM_USER_IDS`: being a member of the notification group does not
+grant owner authority.
 
 ## Run
 
@@ -79,7 +87,9 @@ The bot also shows buttons:
 
 ## Owner Commands
 
-Only Telegram users whose numeric id is listed in `OWNER_TELEGRAM_CHAT_ID` can use these commands.
+Only Telegram users whose numeric ID is listed in `OWNER_TELEGRAM_USER_IDS` can
+use these commands. Notification routing uses `OWNER_TELEGRAM_CHAT_ID` only and
+cannot authorize an inbound command or callback.
 
 ```text
 Approve 12345
