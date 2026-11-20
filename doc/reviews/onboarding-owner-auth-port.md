@@ -1,0 +1,14 @@
+# Focused review — RTX-ONBOARDING-AUTH-001 local port
+
+2026-11-20 Asia/Taipei; reviewer `wayfinder-spec`; authority baseline `bd8e720`; committed dispatch `67ed72b`; port `04a75855bde897599b0ffdaef76b3632416be02c`; owner evidence `e5ada16`. **APPROVED for local handoff**; not on master, pushed, or deployed. The four ported blobs match approved donor `9eb0943`; parent blobs match its baseline. No unrelated donor history, dependency, token format, schema, or parser/watchdog/Android behavior changed. Historical donor red stays historical.
+
+| AC | Independent readback |
+| --- | --- |
+| BOT-AUTH-001 | Actual text command and callback test cases allow configured sender user IDs before privileged dispatch. |
+| BOT-AUTH-002 / 003 | Deny unconfigured sender despite a notification chat match; verify group member rejection, missing/malformed updates, generic denied callback, and no privilege transition. The single `is_owner` check takes only the sender ID from both entrypoints; no destination ID reaches it. |
+| BOT-AUTH-004 | Startup calls the real validator before database initialization; absent/malformed configuration is tested, and the failure prints the variable name without a value. |
+| BOT-AUTH-005 | Outbound calls keep the separate destination configuration; independent counter-mutation below proves the fake sender observes that contract. |
+
+Independent review ran the existing onboarding and watchdog unittest modules directly with `python -B -`, a Python audit hook rejecting sockets/SQLite connection/`.env*` opens, and only OS/temporary-directory environment keys retained. Reverse-mutation changed the real `notify_owner_text` loop from notification-chat IDs to owner user IDs (separate from the owner's deny-only check). `test_notification_routing_is_independent_of_authorization` failed because the separately configured synthetic notification destination did not receive the mocked send. Restored the exact committed file; the same command returned **19/19**, changed Python source/test compiled in memory, and `git diff --check` passed. No real Telegram, accounts, production configuration, database, or network used. CodeReview §2.1: filesystem paths and token-format comparison not modified; missing/invalid values, both sender gates, generic error shape, transport/handler failure, and behavioral coverage mapped above and in the [ticket](../tickets/onboarding-owner-identity-boundary/01-owner-user-id-separate-from-notification-chat.md). Repository-wide strict checker stays deferred under the existing workflow; no new dependency was installed.
+
+Rollout is not authorized. Before a future rollout the operator must set the actual owner **user** IDs using the documented variable independently of the notification destination; absence of that setting intentionally prevents privileged startup.
